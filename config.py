@@ -37,7 +37,7 @@ TG_BOT_WORKERS = int(os.environ.get("TG_BOT_WORKERS", "100"))
 PICS = (os.environ.get("PICS", "https://envs.sh/HL2.jpg")).split() #Required
 
 #set your Custom Caption here, Keep None for Disable Custom Caption
-CUSTOM_CAPTION = os.environ.get("CUSTOM_CAPTION", @dd_free_dishh")
+CUSTOM_CAPTION = os.environ.get("CUSTOM_CAPTION", "@dd_free_dishh")
 
 LOG_FILE_NAME = "filesharingbot.txt"
 
