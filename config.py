@@ -7,7 +7,7 @@ from logging.handlers import RotatingFileHandler
 
 
 #Bot token @Botfather, --⚠️ REQUIRED--
-TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "7312816272:AAE8iOC5-9ihJ9TVuk3hHpJROju4HW1Tc6k")
+TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "7312816272:AAFAKWAaIQScPe2xogTtTYuDX1wkcavil_M")
 
 #Your API ID from my.telegram.org, --⚠️ REQUIRED--
 APP_ID = int(os.environ.get("APP_ID", "21816206"))
@@ -16,10 +16,10 @@ APP_ID = int(os.environ.get("APP_ID", "21816206"))
 API_HASH = os.environ.get("API_HASH", "0a82243f31819a62df76947196fdaa0a")
 
 #Your db channel Id --⚠️ REQUIRED--
-CHANNEL_ID = int(os.environ.get("CHANNEL_ID", "-1002213113260"))
+CHANNEL_ID = int(os.environ.get("CHANNEL_ID", "-1001670423064"))
 
 #OWNER ID --⚠️ REQUIRED--
-OWNER_ID = int(os.environ.get("OWNER_ID", "7645440087"))
+OWNER_ID = int(os.environ.get("OWNER_ID", "7813592711"))
 
 #SUPPORT_GROUP: This is used for normal users for getting help if they don't understand how to use the bot --⚠ OPTIONAL--
 SUPPORT_GROUP = os.environ.get("SUPPORT_GROUP", "0")
