@@ -39,11 +39,13 @@ HELP_TEXT = """<b>⁉️ Hᴇʏ...!! {mention} ~
 
 <b><i>◈ Sᴛɪʟʟ ʜᴀᴠᴇ ᴅᴏᴜʙᴛs, ᴄᴏɴᴛᴀᴄᴛ ʙᴇʟᴏᴡ ᴘᴇʀsᴏɴs/ɢʀᴏᴜᴘ ᴀs ᴘᴇʀ ʏᴏᴜʀ ɴᴇᴇᴅ !</i></b>"""
 
-ABOUT_TXT = f"""<b>🤖 ᴍʏ ɴᴀᴍᴇ: {botname}</b>
+def get_about_text(botname):
+    return f"""<b>🤖 ᴍʏ ɴᴀᴍᴇ: {botname}</b>
 <blockquote>
 » ᴄʀᴇᴀᴛᴏʀ: <a href="https://t.me/provider_org">exclusive only</a><br>
 » ᴏᴜʀ ɴᴇᴛᴡᴏʀᴋ: <a href="https://t.me/dd_free_diss">Our Channel</a>
 </blockquote>"""
+    
 SETTING_TXT = """<b>»  Cᴏɴғɪɢᴜʀᴀᴛɪᴏɴs</b>
 <blockquote expandable>» ᴛᴏᴛᴀʟ ғᴏʀᴄᴇ sᴜʙ ᴄʜᴀɴɴᴇʟ:  <b>{total_fsub}</b>
 » ᴛᴏᴛᴀʟ ᴀᴅᴍɪɴs:  <b>{total_admin}</b>
