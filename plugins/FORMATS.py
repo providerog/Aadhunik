@@ -11,7 +11,7 @@ autodel_cmd_pic = "https://envs.sh/NyZ.jpg"
 START_MSG = """<b>›› ʜᴇʏ!!, {mention} ~\n\n<blockquote>ʟᴏᴠᴇ ᴛᴏ ᴡᴀᴛᴄʜ ᴀɴɪᴍᴇ sᴇʀɪᴇs ᴀɴᴅ ᴍᴏᴠɪᴇs? ɪ ᴀᴍ ᴍᴀᴅᴇ ᴛᴏ ʜᴇʟᴘ ʏᴏᴜ ᴛᴏ ғɪɴᴅ ᴡʜᴀᴛ ʏᴏᴜ'ʀᴇ ʟᴏᴏᴋɪɴɢ ꜰᴏʀ.</blockquote></b>"""
 
 #Force sub message 
-FORCE_MSG = """<b>›› ʜᴇʏ {mention} ×,\n\n<blockquote>  ʏᴏᴜʀ ғɪʟᴇ ɪs ʀᴇᴀᴅʏ ‼️ ʟᴏᴏᴋs ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ sᴜʙsᴄʀɪʙᴇᴅ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟs ʏᴇᴛ, sᴜʙsᴄʀɪʙᴇ ɴᴏᴡ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ғɪʟᴇs.</blockquote>\n\n›› ᴅᴇᴠᴇʟᴏᴘᴇᴅ ғᴏʀ: [ @Shirohige_Animes ]</b>"""
+FORCE_MSG = """<b>›› ʜᴇʏ {mention} ×,\n\n<blockquote>  ʏᴏᴜʀ ғɪʟᴇ ɪs ʀᴇᴀᴅʏ ‼️ ʟᴏᴏᴋs ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ sᴜʙsᴄʀɪʙᴇᴅ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟs ʏᴇᴛ, sᴜʙsᴄʀɪʙᴇ ɴᴏᴡ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ғɪʟᴇs.</blockquote>\n\n›› ᴅᴇᴠᴇʟᴏᴘᴇᴅ ғᴏʀ: [ @dd_free_diss ]</b>"""
 
 CMD_TXT = """<b>» ᴀᴅᴍɪɴ ᴄᴏᴍᴍᴀɴᴅs:
 
@@ -152,4 +152,4 @@ CLEAR_LINKS_TXT = """<b>What is the use of Clear Links !?</b>
 <b>Cʜᴏᴏsᴇ ᴛʜᴇ Cʜᴀɴɴᴇʟ ID ғᴏʀ Dᴇʟᴇᴛɪɴɢ Rᴇǫᴜᴇsᴛ Lɪɴᴋ:</b>"""
 
 
-# +++ Made By Sanjiii [telegram username: @WhiteBeard_Sama] +++
+# +++ Made By Sanjiii [telegram username: @provider_pvt] +++
