@@ -16,7 +16,7 @@ APP_ID = int(os.environ.get("APP_ID", "21816206"))
 API_HASH = os.environ.get("API_HASH", "0a82243f31819a62df76947196fdaa0a")
 
 #Your db channel Id --⚠️ REQUIRED--
-CHANNEL_ID = int(os.environ.get("CHANNEL_ID", "-1002162554872"))
+CHANNEL_ID = int(os.environ.get("CHANNEL_ID", "-1002389451663"))
 
 #OWNER ID --⚠️ REQUIRED--
 OWNER_ID = int(os.environ.get("OWNER_ID", "7813592711"))
