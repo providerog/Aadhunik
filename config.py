@@ -7,7 +7,7 @@ from logging.handlers import RotatingFileHandler
 
 
 #Bot token @Botfather, --⚠️ REQUIRED--
-TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "7312816272:AAFAKWAaIQScPe2xogTtTYuDX1wkcavil_M")
+TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "7666426739:AAEUovomNsL1VTpX6oEdcG61QAXf-b2VBRw")
 
 #Your API ID from my.telegram.org, --⚠️ REQUIRED--
 APP_ID = int(os.environ.get("APP_ID", "21816206"))
@@ -16,7 +16,7 @@ APP_ID = int(os.environ.get("APP_ID", "21816206"))
 API_HASH = os.environ.get("API_HASH", "0a82243f31819a62df76947196fdaa0a")
 
 #Your db channel Id --⚠️ REQUIRED--
-CHANNEL_ID = int(os.environ.get("CHANNEL_ID", "-1001670423064"))
+CHANNEL_ID = int(os.environ.get("CHANNEL_ID", "-1002162554872"))
 
 #OWNER ID --⚠️ REQUIRED--
 OWNER_ID = int(os.environ.get("OWNER_ID", "7813592711"))
@@ -25,11 +25,11 @@ OWNER_ID = int(os.environ.get("OWNER_ID", "7813592711"))
 SUPPORT_GROUP = os.environ.get("SUPPORT_GROUP", "0")
 
 #Port
-PORT = os.environ.get("PORT", "8080")
+PORT = os.environ.get("PORT", "7850")
 
 #Database --⚠️ REQUIRED--
-DB_URI = os.environ.get("DATABASE_URL", "mongodb+srv://sagatobots00001:sagatobots100@cluster00001.vgdshkw.mongodb.net/?retryWrites=true&w=majority&appName=Cluster00001")
-DB_NAME = os.environ.get("DATABASE_NAME", "chinki")
+DB_URI = os.environ.get("DATABASE_URL", "mongodb+srv://sunitverma080:vjFiRqluQhZsSJbZ@cluster0.nuvj8.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0")
+DB_NAME = os.environ.get("DATABASE_NAME", "pro1")
 
 TG_BOT_WORKERS = int(os.environ.get("TG_BOT_WORKERS", "100"))
 
@@ -37,7 +37,7 @@ TG_BOT_WORKERS = int(os.environ.get("TG_BOT_WORKERS", "100"))
 PICS = (os.environ.get("PICS", "https://envs.sh/HL2.jpg")).split() #Required
 
 #set your Custom Caption here, Keep None for Disable Custom Caption
-CUSTOM_CAPTION = os.environ.get("CUSTOM_CAPTION", "@dd_free_dishh")
+CUSTOM_CAPTION = os.environ.get("CUSTOM_CAPTION", "none")
 
 LOG_FILE_NAME = "filesharingbot.txt"
 
