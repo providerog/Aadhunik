@@ -13,11 +13,12 @@ from shortener import ResolutionError, resolve
 
 logger = logging.getLogger(__name__)
 resolve_slots = asyncio.Semaphore(2)
+MAX_LINKS_PER_MESSAGE = 5
 
 
 async def start_command(client, message):
     await message.reply_text(
-        "Send a link directly, or use /bypass LINK. "
+        "Send up to five links, or use /bypass LINK. "
         "The next link may have another verification step."
     )
 
@@ -31,15 +32,20 @@ async def bypass_command(client, message):
 
 
 async def link_message(client, message):
-    await resolve_message(message, message.text.strip())
+    links = message.text.split()
+    if len(links) > MAX_LINKS_PER_MESSAGE:
+        return await message.reply_text(f"Send at most {MAX_LINKS_PER_MESSAGE} links at a time.")
+    for index, url in enumerate(links, 1):
+        label = f"Link {index}/{len(links)}: " if len(links) > 1 else ""
+        await resolve_message(message, url, label)
 
 
-async def resolve_message(message, url):
+async def resolve_message(message, url, label=""):
     if resolve_slots.locked():
-        return await message.reply_text("The resolver is busy. Please try again shortly.")
+        return await message.reply_text(f"{label}The resolver is busy. Please try again shortly.")
 
     async with resolve_slots:
-        status = await message.reply_text("Resolving the link...")
+        status = await message.reply_text(f"{label}Resolving the link...")
         try:
             loop = asyncio.get_running_loop()
             destination = await loop.run_in_executor(None, resolve, url)
@@ -47,14 +53,14 @@ async def resolve_message(message, url):
                 raise ResolutionError("The destination link is too long to send")
         except ResolutionError as exc:
             return await status.edit_text(
-                f"Could not resolve the link: {exc}", parse_mode=ParseMode.DISABLED
+                f"{label}Could not resolve the link: {exc}", parse_mode=ParseMode.DISABLED
             )
         except Exception:
             logger.exception("Link resolution failed")
-            return await status.edit_text("Could not resolve the link. Please try again later.")
+            return await status.edit_text(f"{label}Could not resolve the link. Please try again later.")
 
     await status.edit_text(
-        f"Next link (it may have another verification step):\n{destination}",
+        f"{label}Next link (it may have another verification step):\n{destination}",
         parse_mode=ParseMode.DISABLED,
         disable_web_page_preview=True,
     )
@@ -72,7 +78,7 @@ def make_client():
     )
     client.add_handler(MessageHandler(start_command, filters.command("start") & filters.private))
     client.add_handler(MessageHandler(bypass_command, filters.command("bypass") & filters.private))
-    client.add_handler(MessageHandler(link_message, filters.regex(r"^https?://\S+$") & filters.private))
+    client.add_handler(MessageHandler(link_message, filters.regex(r"(?i)^https?://\S+(?:\s+https?://\S+)*\s*$") & filters.private))
     return client
 
 

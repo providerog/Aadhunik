@@ -31,7 +31,13 @@ python bot.py
 
 <!-- coderabbit-ai-generated-section:v1:7e5b9e4d72456572e78694b17d94e6b1c2abd41e5ce2242149c04e8487bf2a44 -->
 
-Send a link directly in a private chat, or use `/bypass https://example.com/short-link`. `/start` shows usage. The bot fetches only public HTTP(S) hosts on standard ports and does not automatically open the returned destination.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:6ef440ffaf12ef5552bdfbd076863a69f9fe6ff402d4b0ae0b6fa2c4ececa4c0 -->
+
+Send up to five links directly in a private chat, or use `/bypass https://example.com/short-link`. `/start` shows usage. The bot fetches only public HTTP(S) hosts on standard ports and does not automatically open the returned destination.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

@@ -70,6 +70,9 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await link_handler.filters(client, message))
         message.chat.type = ChatType.GROUP
         self.assertFalse(await link_handler.filters(client, message))
+        message.chat.type = ChatType.PRIVATE
+        message.text = "\n".join([URL, "https://link.example/one", "https://link.example/two", "http://link.example/three"])
+        self.assertTrue(await link_handler.filters(client, message))
 
     async def test_direct_link_uses_resolver(self):
         message = make_message()
@@ -78,6 +81,20 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             await bot.link_message(None, message)
         resolve.assert_called_once_with(URL)
         self.assertIn("https://example.com/next", message.status.edit_text.await_args.args[0])
+
+    async def test_multiple_links_and_limit(self):
+        links = [URL, "https://example.com/one", "https://example.com/two", "http://example.com/three"]
+        message = make_message()
+        message.text = "\n".join(links)
+        with patch.object(bot, "resolve_message", new_callable=AsyncMock) as resolver:
+            await bot.link_message(None, message)
+        self.assertEqual([call.args[1] for call in resolver.await_args_list], links)
+
+        message.text = "\n".join(links + links)
+        with patch.object(bot, "resolve_message", new_callable=AsyncMock) as resolver:
+            await bot.link_message(None, message)
+        resolver.assert_not_awaited()
+        self.assertIn("at most", message.reply_text.await_args.args[0])
 
     def test_missing_configuration_is_reported(self):
         with patch.dict("os.environ", {}, clear=True):
