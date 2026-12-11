@@ -1,8 +1,16 @@
 <!-- coderabbit-ai-generated:v1 -->
 
-# Mistral Redirect Telegram Bot
+<!-- coderabbit-ai-generated:v1 -->
 
-A standalone Telegram bot that resolves the verification step of a `links.apps.mistral.run/redirect/` link and returns the next URL. The next site may require its own verification; this bot does not bypass that step.
+<!-- coderabbit-ai-generated-section:v1:fcdd84f17d60dddfb3b81514122e28c1994b5e4a7783592333d5bd8b6aa06f56 -->
+
+# Shortener Redirect Telegram Bot
+
+A standalone Telegram bot that resolves Mistral verification links and detects HTTP redirects, HTML refresh redirects, and simple literal JavaScript redirects on other public sites. It returns the next URL without visiting it.
+
+Some sites require additional provider-specific steps, JavaScript, CAPTCHA, login, or other verification. Those links may not be supported; the bot does not generate new bypass code. The next link may also require verification.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Setup
 
@@ -19,7 +27,13 @@ export BOT_TOKEN="your_bot_token"
 python bot.py
 ```
 
-Send `/bypass https://links.apps.mistral.run/redirect/LINK` to the bot in a private chat. `/start` shows usage.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7e5b9e4d72456572e78694b17d94e6b1c2abd41e5ce2242149c04e8487bf2a44 -->
+
+Send a link directly in a private chat, or use `/bypass https://example.com/short-link`. `/start` shows usage. The bot fetches only public HTTP(S) hosts on standard ports and does not automatically open the returned destination.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Docker
 

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from pyrogram.enums import ChatType, ParseMode
+from pyrogram.types import Chat, Message
 import bot
 
 URL = "https://links.apps.mistral.run/redirect/test123"
@@ -52,7 +53,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict("os.environ", {"API_ID": "12345", "API_HASH": "synthetic", "BOT_TOKEN": "12345:synthetic"}, clear=True):
             with patch.object(bot.Client, "add_handler", autospec=True) as register:
                 client = bot.make_client()
-        self.assertEqual(register.call_count, 2)
+        self.assertEqual(register.call_count, 3)
         handler = register.call_args_list[1].args[1]
         self.assertIs(handler.original_callback, bot.bypass_command)
         client.me = SimpleNamespace(username="test_bot", usernames=[])
@@ -62,6 +63,21 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.command, ["bypass", URL])
         message.chat.type = ChatType.GROUP
         self.assertFalse(await handler.filters(client, message))
+
+        link_handler = register.call_args_list[2].args[1]
+        self.assertIs(link_handler.original_callback, bot.link_message)
+        message = Message(id=1, text=URL, chat=Chat(id=1, type=ChatType.PRIVATE))
+        self.assertTrue(await link_handler.filters(client, message))
+        message.chat.type = ChatType.GROUP
+        self.assertFalse(await link_handler.filters(client, message))
+
+    async def test_direct_link_uses_resolver(self):
+        message = make_message()
+        message.text = URL
+        with patch.object(bot, "resolve", return_value="https://example.com/next") as resolve:
+            await bot.link_message(None, message)
+        resolve.assert_called_once_with(URL)
+        self.assertIn("https://example.com/next", message.status.edit_text.await_args.args[0])
 
     def test_missing_configuration_is_reported(self):
         with patch.dict("os.environ", {}, clear=True):
