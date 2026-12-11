@@ -1,0 +1,80 @@
+"""Standalone Telegram bot for resolving Mistral verification links."""
+
+import asyncio
+import logging
+import os
+
+from pyrogram import Client, filters
+from pyrogram.enums import ParseMode
+from pyrogram.handlers import MessageHandler
+
+from mistral_redirect import ResolutionError, resolve
+
+
+logger = logging.getLogger(__name__)
+resolve_slots = asyncio.Semaphore(2)
+
+
+async def start_command(client, message):
+    await message.reply_text(
+        "Send /bypass followed by a Mistral redirect link. "
+        "The returned link may have another verification step."
+    )
+
+
+async def bypass_command(client, message):
+    if len(message.command) != 2:
+        return await message.reply_text(
+            "Usage: /bypass https://links.apps.mistral.run/redirect/LINK"
+        )
+    if resolve_slots.locked():
+        return await message.reply_text("The resolver is busy. Please try again shortly.")
+
+    async with resolve_slots:
+        status = await message.reply_text("Resolving the Mistral link...")
+        try:
+            loop = asyncio.get_running_loop()
+            destination = await loop.run_in_executor(None, resolve, message.command[1])
+            if len(destination) > 3500:
+                raise ResolutionError("The destination link is too long to send")
+        except ResolutionError as exc:
+            return await status.edit_text(
+                f"Could not resolve the link: {exc}", parse_mode=ParseMode.DISABLED
+            )
+        except Exception:
+            logger.exception("Mistral link resolution failed")
+            return await status.edit_text("Could not resolve the link. Please try again later.")
+
+    await status.edit_text(
+        f"Next link (it may have another verification step):\n{destination}",
+        parse_mode=ParseMode.DISABLED,
+        disable_web_page_preview=True,
+    )
+
+
+def make_client():
+    api_id = os.environ.get("API_ID", "")
+    api_hash = os.environ.get("API_HASH", "")
+    bot_token = os.environ.get("BOT_TOKEN", "")
+    if not api_id.isdigit() or not api_hash or not bot_token:
+        raise ValueError("Set API_ID, API_HASH and BOT_TOKEN environment variables")
+    client = Client(
+        "mistral_bypass_bot", api_id=int(api_id), api_hash=api_hash,
+        bot_token=bot_token, in_memory=True,
+    )
+    client.add_handler(MessageHandler(start_command, filters.command("start") & filters.private))
+    client.add_handler(MessageHandler(bypass_command, filters.command("bypass") & filters.private))
+    return client
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+    try:
+        client = make_client()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    client.run()
+
+
+if __name__ == "__main__":
+    main()
