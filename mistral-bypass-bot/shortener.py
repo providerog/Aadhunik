@@ -144,6 +144,36 @@ class MaskShieldParser(HTMLParser):
         ))
 
 
+class MaskShieldErrorParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.current = None
+        self.text = {"title": [], "h1": []}
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.text:
+            self.current = tag
+
+    def handle_data(self, data):
+        if self.current:
+            self.text[self.current].append(data)
+
+    def handle_endtag(self, tag):
+        if tag == self.current:
+            self.current = None
+
+
+def mask_shield_blocked(source, page):
+    parsed = urlsplit(source)
+    if (parsed.scheme != "https" or parsed.hostname != mistral_redirect.HOST
+            or not re.fullmatch(r"/go/[A-Za-z0-9_-]{1,256}", parsed.path)):
+        return False
+    parser = MaskShieldErrorParser()
+    parser.feed(page)
+    return ("".join(parser.text["title"]).strip() == "Mask Shield • Error"
+            and "".join(parser.text["h1"]).strip() == "Access Blocked")
+
+
 def mask_shield_target(source, page):
     parsed = urlsplit(source)
     slug = re.fullmatch(r"/([A-Za-z0-9_-]{1,256})", parsed.path)
@@ -194,6 +224,8 @@ def generic_resolve(url):
         if len(page) > MAX_PAGE_SIZE:
             raise ResolutionError("The page is too large to analyze")
         page = page.decode("utf-8", errors="replace")
+        if mask_shield_blocked(url, page):
+            raise ResolutionError("Mistral rejected this /go/ link. Please send a fresh original link from before the /go/ step.")
         target = mask_shield_target(url, page)
         if target:
             return mistral_redirect.resolve(target)

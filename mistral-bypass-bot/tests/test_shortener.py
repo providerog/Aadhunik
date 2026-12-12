@@ -99,6 +99,19 @@ class ShortenerTests(unittest.TestCase):
         self.assertIsNone(shortener.mask_shield_target(url, page))
         self.assertIsNone(shortener.mask_shield_target("https://other.example/example", page))
 
+    def test_mistral_go_rejection_is_reported_without_affecting_other_pages(self):
+        page = '<title>Mask Shield • Error</title><h1 class="title">Access Blocked</h1>'
+        url = "https://links.apps.mistral.run/go/example"
+        conn = self.fake_request(200, {"Content-Type": "text/html"}, page.encode())
+        with patch.object(shortener.socket, "getaddrinfo", return_value=PUBLIC), \
+             patch.object(shortener, "connect_public", return_value=MagicMock()), \
+             patch.object(shortener.http.client, "HTTPSConnection", return_value=conn):
+            with self.assertRaisesRegex(shortener.ResolutionError, "fresh original link"):
+                shortener.resolve(url)
+        self.assertFalse(shortener.mask_shield_blocked("https://other.example/go/example", page))
+        self.assertFalse(shortener.mask_shield_blocked("https://links.apps.mistral.run/other", page))
+        self.assertFalse(shortener.mask_shield_blocked(url, "<title>Other</title><h1>Access Blocked</h1>"))
+
     def test_mistral_resolver_is_preserved(self):
         url = "https://links.apps.mistral.run/redirect/example"
         with patch.object(shortener.mistral_redirect, "resolve", return_value="https://example.com/") as resolver:
