@@ -70,6 +70,12 @@ class ShortenerTests(unittest.TestCase):
             self.assertIs(shortener.connect_public(PUBLIC, "short.example", False), sock)
         sock.connect.assert_called_once_with(("93.184.216.34", 443))
 
+    def test_other_mistral_paths_use_generic_resolver(self):
+        url = "https://links.apps.mistral.run/example"
+        with patch.object(shortener, "generic_resolve", return_value="https://example.com/") as generic:
+            self.assertEqual(shortener.resolve(url), "https://example.com/")
+        generic.assert_called_once_with(url)
+
     def test_mistral_resolver_is_preserved(self):
         url = "https://links.apps.mistral.run/redirect/example"
         with patch.object(shortener.mistral_redirect, "resolve", return_value="https://example.com/") as resolver:

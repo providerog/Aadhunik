@@ -164,6 +164,6 @@ def generic_resolve(url):
 
 def resolve(url):
     parsed = parse_url(url, for_fetch=True)
-    if parsed.hostname == mistral_redirect.HOST:
+    if parsed.hostname == mistral_redirect.HOST and parsed.path.startswith("/redirect/"):
         return mistral_redirect.resolve(url)
     return generic_resolve(url)
