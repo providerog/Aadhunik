@@ -1,12 +1,11 @@
 """Standalone Telegram bot for resolving supported shortener links."""
 
 import asyncio
+import http.client
+import json
 import logging
 import os
-
-from pyrogram import Client, filters
-from pyrogram.enums import ParseMode
-from pyrogram.handlers import MessageHandler
+import re
 
 from shortener import ResolutionError, resolve
 
@@ -53,7 +52,7 @@ async def resolve_message(message, url, label=""):
                 raise ResolutionError("The destination link is too long to send")
         except ResolutionError as exc:
             return await status.edit_text(
-                f"{label}Could not resolve the link: {exc}", parse_mode=ParseMode.DISABLED
+                f"{label}Could not resolve the link: {exc}"
             )
         except Exception:
             logger.exception("Link resolution failed")
@@ -61,34 +60,132 @@ async def resolve_message(message, url, label=""):
 
     await status.edit_text(
         f"{label}Next link (it may have another verification step):\n{destination}",
-        parse_mode=ParseMode.DISABLED,
-        disable_web_page_preview=True,
+        link_preview_options={"is_disabled": True},
     )
+
+
+class TelegramError(Exception):
+    def __init__(self, code):
+        self.code = code
+        if code in (401, 404):
+            super().__init__("Telegram rejected BOT_TOKEN. Use the token from BotFather.")
+        elif code == 409:
+            super().__init__("Telegram polling conflict. Stop the other bot process or remove the active webhook.")
+        else:
+            super().__init__(f"Telegram Bot API request failed (HTTP {code}).")
+
+
+class TelegramBot:
+    def __init__(self, token):
+        if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
+            raise ValueError("Set BOT_TOKEN to the token from BotFather.")
+        self.token = token
+
+    async def request(self, method, **params):
+        return await asyncio.to_thread(self._request, method, params)
+
+    def _request(self, method, params):
+        connection = http.client.HTTPSConnection("api.telegram.org", timeout=40)
+        try:
+            connection.request(
+                "POST", f"/bot{self.token}/{method}", json.dumps(params),
+                {"Content-Type": "application/json"},
+            )
+            response = connection.getresponse()
+            if response.status != 200:
+                raise TelegramError(response.status)
+            data = json.load(response)
+            if not data.get("ok"):
+                raise TelegramError(data.get("error_code", 500))
+            return data["result"]
+        finally:
+            connection.close()
+
+    async def dispatch(self, update, username):
+        message = update.get("message", {})
+        if message.get("chat", {}).get("type") != "private":
+            return
+        incoming = IncomingMessage(self, message)
+        parts = incoming.text.split()
+        if not parts:
+            return
+        command, _, recipient = parts[0].lower().partition("@")
+        if command in ("/start", "/bypass") and (not recipient or recipient == username.lower()):
+            incoming.command = parts
+            handler = start_command if command == "/start" else bypass_command
+            await handler(self, incoming)
+        elif message.get("text") and all(re.fullmatch(r"https?://\S+", part, re.I) for part in parts):
+            await link_message(self, incoming)
+
+    async def run(self):
+        me = await self.request("getMe")
+        logger.info("Bot started as @%s", me["username"])
+        offset = 0
+        while True:
+            try:
+                updates = await self.request(
+                    "getUpdates", offset=offset, timeout=25, limit=2,
+                    allowed_updates=["message"],
+                )
+            except TelegramError as exc:
+                if exc.code in (401, 404, 409):
+                    raise
+                logger.warning("%s Retrying in 5 seconds.", exc)
+                await asyncio.sleep(5)
+                continue
+            except (OSError, http.client.HTTPException):
+                logger.warning("Telegram connection failed. Retrying in 5 seconds.")
+                await asyncio.sleep(5)
+                continue
+            for update, result in zip(updates, await asyncio.gather(
+                *(self.dispatch(update, me["username"]) for update in updates),
+                return_exceptions=True,
+            )):
+                if isinstance(result, TelegramError) and result.code in (401, 404, 409):
+                    raise result
+                if isinstance(result, Exception):
+                    logger.warning("Could not handle Telegram update (%s).", type(result).__name__)
+                offset = update["update_id"] + 1
+
+
+class IncomingMessage:
+    def __init__(self, bot, message):
+        self.bot = bot
+        self.chat_id = message["chat"]["id"]
+        self.text = message.get("text") or message.get("caption") or ""
+
+    async def reply_text(self, text):
+        sent = await self.bot.request("sendMessage", chat_id=self.chat_id, text=text)
+        return SentMessage(self.bot, self.chat_id, sent["message_id"])
+
+
+class SentMessage:
+    def __init__(self, bot, chat_id, message_id):
+        self.bot = bot
+        self.chat_id = chat_id
+        self.message_id = message_id
+
+    async def edit_text(self, text, **options):
+        return await self.bot.request(
+            "editMessageText", chat_id=self.chat_id, message_id=self.message_id,
+            text=text, **options,
+        )
 
 
 def make_client():
-    api_id = os.environ.get("API_ID", "")
-    api_hash = os.environ.get("API_HASH", "")
-    bot_token = os.environ.get("BOT_TOKEN", "")
-    if not api_id.isdigit() or not api_hash or not bot_token:
-        raise ValueError("Set API_ID, API_HASH and BOT_TOKEN environment variables")
-    client = Client(
-        "mistral_bypass_bot", api_id=int(api_id), api_hash=api_hash,
-        bot_token=bot_token, in_memory=True,
-    )
-    client.add_handler(MessageHandler(start_command, filters.command("start") & filters.private))
-    client.add_handler(MessageHandler(bypass_command, filters.command("bypass") & filters.private))
-    client.add_handler(MessageHandler(link_message, filters.regex(r"(?i)^https?://\S+(?:\s+https?://\S+)*\s*$") & filters.private))
-    return client
+    return TelegramBot(os.environ.get("BOT_TOKEN", "").strip())
 
 
 def main():
     logging.basicConfig(level=logging.INFO)
     try:
-        client = make_client()
-    except ValueError as exc:
-        raise SystemExit(str(exc)) from exc
-    client.run()
+        asyncio.run(make_client().run())
+    except (ValueError, TelegramError) as exc:
+        raise SystemExit(str(exc)) from None
+    except (OSError, http.client.HTTPException):
+        raise SystemExit("Could not connect to Telegram. Check access to api.telegram.org.") from None
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

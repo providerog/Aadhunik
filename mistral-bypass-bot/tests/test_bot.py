@@ -1,11 +1,10 @@
 import asyncio
+import io
 import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
-from pyrogram.enums import ChatType, ParseMode
-from pyrogram.types import Chat, Message
 import bot
 
 URL = "https://links.apps.mistral.run/redirect/test123"
@@ -29,7 +28,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             await bot.bypass_command(None, message)
         message.status.edit_text.assert_awaited_once_with(
             "Next link (it may have another verification step):\nhttps://example.com/?x=<tag>&y=1",
-            parse_mode=ParseMode.DISABLED, disable_web_page_preview=True,
+            link_preview_options={"is_disabled": True},
         )
 
     async def test_usage_and_error(self):
@@ -40,7 +39,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(bot, "resolve", side_effect=bot.ResolutionError("Invalid link")):
             await bot.bypass_command(None, message)
         message.status.edit_text.assert_awaited_once_with(
-            "Could not resolve the link: Invalid link", parse_mode=ParseMode.DISABLED
+            "Could not resolve the link: Invalid link"
         )
 
     async def test_busy_resolver_rejects_request(self):
@@ -49,30 +48,65 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             await bot.bypass_command(None, message)
         self.assertIn("busy", message.reply_text.await_args.args[0])
 
-    async def test_registration_routes_private_commands(self):
-        with patch.dict("os.environ", {"API_ID": "12345", "API_HASH": "synthetic", "BOT_TOKEN": "12345:synthetic"}, clear=True):
-            with patch.object(bot.Client, "add_handler", autospec=True) as register:
-                client = bot.make_client()
-        self.assertEqual(register.call_count, 3)
-        handler = register.call_args_list[1].args[1]
-        self.assertIs(handler.original_callback, bot.bypass_command)
-        client.me = SimpleNamespace(username="test_bot", usernames=[])
-        message = SimpleNamespace(text="/bypass " + URL, caption=None,
-                                  chat=SimpleNamespace(type=ChatType.PRIVATE), command=None)
-        self.assertTrue(await handler.filters(client, message))
-        self.assertEqual(message.command, ["bypass", URL])
-        message.chat.type = ChatType.GROUP
-        self.assertFalse(await handler.filters(client, message))
+    async def test_bot_token_only_polling_routes_private_messages(self):
+        with patch.dict("os.environ", {"BOT_TOKEN": "12345:synthetic"}, clear=True):
+            client = bot.make_client()
 
-        link_handler = register.call_args_list[2].args[1]
-        self.assertIs(link_handler.original_callback, bot.link_message)
-        message = Message(id=1, text=URL, chat=Chat(id=1, type=ChatType.PRIVATE))
-        self.assertTrue(await link_handler.filters(client, message))
-        message.chat.type = ChatType.GROUP
-        self.assertFalse(await link_handler.filters(client, message))
-        message.chat.type = ChatType.PRIVATE
-        message.text = "\n".join([URL, "https://link.example/one", "https://link.example/two", "http://link.example/three"])
-        self.assertTrue(await link_handler.filters(client, message))
+        def update(update_id, chat_type, text):
+            return {"update_id": update_id, "message": {
+                "chat": {"type": chat_type, "id": 10}, "text": text,
+            }}
+
+        request = AsyncMock(side_effect=[
+            {"username": "test_bot"},
+            [update(1, "group", "/bypass " + URL),
+             update(2, "private", "/bypass@test_bot " + URL)],
+            {"message_id": 20}, {},
+            bot.TelegramError(409),
+        ])
+        with patch.object(client, "request", request), patch.object(
+            bot, "resolve", return_value="https://example.com/next"
+        ) as resolver, self.assertRaisesRegex(bot.TelegramError, "polling conflict"):
+            await client.run()
+
+        resolver.assert_called_once_with(URL)
+        self.assertEqual([call.args[0] for call in request.await_args_list],
+                         ["getMe", "getUpdates", "sendMessage", "editMessageText", "getUpdates"])
+        self.assertEqual(request.await_args_list[2].kwargs["chat_id"], 10)
+        self.assertEqual(request.await_args_list[3].kwargs["message_id"], 20)
+        self.assertEqual(request.await_args_list[-1].kwargs["offset"], 3)
+
+    async def test_http_transport_uses_bot_token_and_keeps_errors_private(self):
+        client = bot.TelegramBot("12345:synthetic")
+        response = io.BytesIO(b'{"ok": true, "result": {"username": "test_bot"}}')
+        response.status = 200
+        with patch.object(bot.http.client, "HTTPSConnection") as connect:
+            connection = connect.return_value
+            connection.getresponse.side_effect = [response, Mock(status=401)]
+            self.assertEqual(await client.request("getMe"), {"username": "test_bot"})
+            connect.assert_called_once_with("api.telegram.org", timeout=40)
+            connection.request.assert_called_once_with(
+                "POST", "/bot12345:synthetic/getMe", "{}", {"Content-Type": "application/json"}
+            )
+            with self.assertRaises(bot.TelegramError) as rejected:
+                await client.request("getMe")
+            self.assertNotIn("synthetic", str(rejected.exception))
+            self.assertEqual(connection.close.call_count, 2)
+
+    async def test_dispatch_handles_start_links_and_command_recipient(self):
+        client = bot.TelegramBot("12345:synthetic")
+        update = {"message": {"chat": {"type": "private", "id": 10}}}
+        with patch.object(client, "request", AsyncMock(return_value={"message_id": 20})) as request:
+            update["message"]["text"] = "/start"
+            await client.dispatch(update, "test_bot")
+            self.assertIn("Send up to five links", request.await_args.kwargs["text"])
+            update["message"]["text"] = "/bypass@other_bot " + URL
+            await client.dispatch(update, "test_bot")
+            self.assertEqual(request.await_count, 1)
+        with patch.object(bot, "link_message", new_callable=AsyncMock) as links:
+            update["message"]["text"] = URL + "\nhttps://example.com/second"
+            await client.dispatch(update, "test_bot")
+            links.assert_awaited_once()
 
     async def test_direct_link_uses_resolver(self):
         message = make_message()
@@ -98,7 +132,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
 
     def test_missing_configuration_is_reported(self):
         with patch.dict("os.environ", {}, clear=True):
-            with self.assertRaisesRegex(ValueError, "API_ID, API_HASH and BOT_TOKEN"):
+            with self.assertRaisesRegex(ValueError, "BOT_TOKEN"):
                 bot.make_client()
 
 

@@ -12,20 +12,27 @@ Some sites require additional provider-specific steps, JavaScript, CAPTCHA, logi
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:611ad07dae9b2dbf4b065f2d48a4f50043fc9f3d2242c95c68682bf434782eb8 -->
+
 ## Setup
 
-Requires Python 3.11. Obtain `API_ID` and `API_HASH` from [Telegram](https://my.telegram.org/) and a bot token from [BotFather](https://t.me/BotFather).
+Requires Python 3.11 or newer and a token from [BotFather](https://t.me/BotFather). The bot uses the Telegram Bot API and only reads `BOT_TOKEN`. You can remove `API_ID` and `API_HASH` from an existing `.env`.
+
+From the repository root, create or edit `mistral-bypass-bot/.env` with `BOT_TOKEN="your_bot_token"`. Then run:
 
 ```bash
 cd mistral-bypass-bot
-python3.11 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements.txt
-export API_ID="your_api_id"
-export API_HASH="your_api_hash"
-export BOT_TOKEN="your_bot_token"
-python bot.py
+set -a
+. ./.env
+set +a
+python3 bot.py
 ```
+
+Stop any other process polling with the same token before starting this one.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -41,14 +48,22 @@ Send up to five links directly in a private chat, or use `/bypass https://exampl
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:14bf29a056671c572d540629d8e6774f54cb5fa96f6580ddbec915a11fb1eac1 -->
+
 ## Docker
+
+From the bot folder:
 
 ```bash
 docker build -t mistral-bypass-bot .
-docker run --rm -e API_ID -e API_HASH -e BOT_TOKEN mistral-bypass-bot
+docker run --rm --env-file .env mistral-bypass-bot
 ```
 
-Set the three environment variables in your shell before running the container. Keep these credentials private.
+For Docker's `--env-file`, write `BOT_TOKEN=your_bot_token` without quotes. Keep your token private.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Tests
 
