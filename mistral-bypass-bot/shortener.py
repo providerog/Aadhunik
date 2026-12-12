@@ -225,7 +225,7 @@ def generic_resolve(url):
             raise ResolutionError("The page is too large to analyze")
         page = page.decode("utf-8", errors="replace")
         if mask_shield_blocked(url, page):
-            raise ResolutionError("Mistral rejected this /go/ link. Please send a fresh original link from before the /go/ step.")
+            raise ResolutionError("Mistral rejected this /go/ link. The bot cannot resolve this step yet.")
         target = mask_shield_target(url, page)
         if target:
             return mistral_redirect.resolve(target)

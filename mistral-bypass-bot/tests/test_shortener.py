@@ -106,7 +106,7 @@ class ShortenerTests(unittest.TestCase):
         with patch.object(shortener.socket, "getaddrinfo", return_value=PUBLIC), \
              patch.object(shortener, "connect_public", return_value=MagicMock()), \
              patch.object(shortener.http.client, "HTTPSConnection", return_value=conn):
-            with self.assertRaisesRegex(shortener.ResolutionError, "fresh original link"):
+            with self.assertRaisesRegex(shortener.ResolutionError, "cannot resolve this step yet"):
                 shortener.resolve(url)
         self.assertFalse(shortener.mask_shield_blocked("https://other.example/go/example", page))
         self.assertFalse(shortener.mask_shield_blocked("https://links.apps.mistral.run/other", page))
