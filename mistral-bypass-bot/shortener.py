@@ -114,6 +114,48 @@ class RefreshParser(HTMLParser):
             self.targets.append(match.group(2))
 
 
+class MaskShieldParser(HTMLParser):
+    """Read the fixed launch script without executing page JavaScript."""
+
+    def __init__(self):
+        super().__init__()
+        self.script = None
+        self.targets = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "script" and not attrs.get("src") and (attrs.get("type") or "").lower() in ("", "text/javascript", "application/javascript"):
+            self.script = []
+
+    def handle_data(self, data):
+        if self.script is not None:
+            self.script.append(data)
+
+    def handle_endtag(self, tag):
+        if tag != "script" or self.script is None:
+            return
+        script = "".join(self.script)
+        self.script = None
+        if not (re.search(r"\bfunction\s+openSecureRoute\s*\(", script)
+                and re.search(r"\bwindow\.location\.href\s*=\s*target\b", script)):
+            return
+        self.targets.extend(match[1] for match in re.findall(
+            r'''\bconst\s+target\s*=\s*(["'])([^"'\\\r\n]+)\1\s*;''', script
+        ))
+
+
+def mask_shield_target(source, page):
+    parsed = urlsplit(source)
+    slug = re.fullmatch(r"/([A-Za-z0-9_-]{1,256})", parsed.path)
+    if (parsed.scheme != "https" or parsed.hostname != mistral_redirect.HOST
+            or parsed.port not in (None, 443) or parsed.query or parsed.fragment or not slug):
+        return None
+    parser = MaskShieldParser()
+    parser.feed(page)
+    expected = f"https://{mistral_redirect.HOST}/redirect/{slug.group(1)}"
+    return expected if parser.targets == [expected] else None
+
+
 def destination_url(source, target):
     if not target or any(ord(char) <= 32 or ord(char) == 127 for char in target):
         raise ResolutionError("The redirect destination is invalid")
@@ -151,8 +193,12 @@ def generic_resolve(url):
         page = response.read(MAX_PAGE_SIZE + 1)
         if len(page) > MAX_PAGE_SIZE:
             raise ResolutionError("The page is too large to analyze")
+        page = page.decode("utf-8", errors="replace")
+        target = mask_shield_target(url, page)
+        if target:
+            return mistral_redirect.resolve(target)
         parser = RefreshParser()
-        parser.feed(page.decode("utf-8", errors="replace"))
+        parser.feed(page)
         if len(parser.targets) == 1:
             return destination_url(url, parser.targets[0])
         raise ResolutionError("No supported automatic redirect found; this site may need its own method")

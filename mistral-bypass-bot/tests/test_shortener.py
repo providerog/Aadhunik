@@ -76,6 +76,29 @@ class ShortenerTests(unittest.TestCase):
             self.assertEqual(shortener.resolve(url), "https://example.com/")
         generic.assert_called_once_with(url)
 
+    def test_mask_shield_launch_resolves_verification_without_visiting_final_url(self):
+        url = "https://links.apps.mistral.run/example"
+        target = "https://links.apps.mistral.run/redirect/example"
+        page = f'<script>function openSecureRoute(){{const target="{target}";window.location.href=target}}openSecureRoute();</script>'.encode()
+        conn = self.fake_request(200, {"Content-Type": "text/html"}, page)
+        with patch.object(shortener.socket, "getaddrinfo", return_value=PUBLIC), \
+             patch.object(shortener, "connect_public", return_value=MagicMock()), \
+             patch.object(shortener.http.client, "HTTPSConnection", return_value=conn), \
+             patch.object(shortener.mistral_redirect, "resolve", return_value="https://destination.example/") as resolver:
+            self.assertEqual(shortener.resolve(url), "https://destination.example/")
+        resolver.assert_called_once_with(target)
+        conn.request.assert_called_once()
+
+    def test_mask_shield_rejects_unrelated_or_ambiguous_targets(self):
+        url = "https://links.apps.mistral.run/example"
+        for target in ("https://evil.example/redirect/example", "https://links.apps.mistral.run/redirect/other"):
+            page = f'<script>function openSecureRoute(){{const target="{target}";window.location.href=target}}</script>'
+            with self.subTest(target=target):
+                self.assertIsNone(shortener.mask_shield_target(url, page))
+        page = '<script>function openSecureRoute(){const target="https://links.apps.mistral.run/redirect/example";const target="https://links.apps.mistral.run/redirect/example";window.location.href=target}</script>'
+        self.assertIsNone(shortener.mask_shield_target(url, page))
+        self.assertIsNone(shortener.mask_shield_target("https://other.example/example", page))
+
     def test_mistral_resolver_is_preserved(self):
         url = "https://links.apps.mistral.run/redirect/example"
         with patch.object(shortener.mistral_redirect, "resolve", return_value="https://example.com/") as resolver:

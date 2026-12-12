@@ -6,7 +6,13 @@
 
 # Shortener Redirect Telegram Bot
 
-A standalone Telegram bot that resolves Mistral verification links and detects HTTP redirects, HTML refresh redirects, and simple literal JavaScript redirects on other public sites. It returns the next URL without visiting it.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:55fa5a5cd93f08a2afbf1c0848e0649100ce0699360b081c22975b0a3ef09c8a -->
+
+A standalone Telegram bot that resolves Mistral verification links and detects HTTP redirects, HTML refresh redirects, and simple literal JavaScript redirects on other public sites. For recognized Mask Shield launch pages, it also visits the matching Mistral verification page before returning its next URL. It does not visit the returned URL.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Some sites require additional provider-specific steps, JavaScript, CAPTCHA, login, or other verification. Those links may not be supported; the bot does not generate new bypass code. The next link may also require verification.
 
