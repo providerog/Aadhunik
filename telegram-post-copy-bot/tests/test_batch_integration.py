@@ -6,6 +6,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock, patch
 
 from pyrogram import filters
+from test_post_copy import Source, message, media
 
 
 def load_batch():
@@ -62,6 +63,34 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result, client)
         self.batch.save_user_data.assert_awaited_once_with(3, 'session_string', 'encrypted')
         self.assertTrue(self.batch.Client.call_args.kwargs['in_memory'])
+
+    async def test_batch_copies_early_album_once_without_invalid_ids(self):
+        batch = self.batch
+        uid = 3
+        posts = [message(id, photo=media()) for id in range(5, 10)]
+        for post in posts:
+            post.media_group_id = 'album'
+        source = Source(group=posts)
+        source.get_messages = AsyncMock(wraps=source.get_messages)
+        sender = NS(send_media_group=AsyncMock())
+        batch.Z[uid] = {'step': 'count', 'cid': -10055, 'sid': 5, 'lt': 'private'}
+        batch.UB[uid] = sender
+        batch.get_ubot = AsyncMock(return_value=sender)
+        batch.get_uclient = AsyncMock(return_value=source)
+        batch.get_msg = AsyncMock(side_effect=lambda c, u, i, mid, lt: posts[mid - 5])
+        batch.get_user_data_key = AsyncMock(return_value='-100123')
+        batch.add_active_batch = AsyncMock()
+        batch.update_batch_progress = AsyncMock()
+        batch.remove_active_batch = AsyncMock()
+        batch.should_cancel = Mock(return_value=False)
+        status = NS(id=99, edit=AsyncMock())
+        msg = NS(from_user=NS(id=uid), chat=NS(id=uid), text='5', reply_text=AsyncMock(return_value=status))
+        with patch.object(batch.asyncio, 'sleep', new=AsyncMock()):
+            await batch.text_handler(NS(), msg)
+        source.get_messages.assert_awaited_once()
+        self.assertEqual(source.requested_ids, list(range(1, 15)))
+        sender.send_media_group.assert_awaited_once()
+        self.assertIn('Success: 5/5', msg.reply_text.await_args.args[0])
 
     async def test_batch_skips_already_copied_album_ids(self):
         batch = self.batch

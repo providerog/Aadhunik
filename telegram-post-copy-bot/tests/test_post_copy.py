@@ -4,6 +4,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 from pyrogram import enums, types, utils, raw
+from pyrogram.errors import ChannelInvalid, ChatWriteForbidden, PeerIdInvalid
 from utils.post_copy import BOT_FILE_LIMIT, CopyError, copy_post, parse_destination
 
 
@@ -21,7 +22,8 @@ class Source:
         self.group = group
         self.paths = []
 
-    async def get_media_group(self, chat_id, message_id):
+    async def get_messages(self, chat_id, message_ids, replies=0):
+        self.requested_ids = message_ids
         return self.group
 
     async def download_media(self, item, file_name):
@@ -90,6 +92,52 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args[1][0].caption, 'original caption')
         self.assertIs(args[1][0].caption_entities, first.caption_entities)
         self.assertEqual(self.sender.send_media_group.await_count, 1)
+
+    async def test_early_album_ids_are_positive_and_group_is_copied_once(self):
+        posts = [message(id, photo=media()) for id in range(5, 10)]
+        for post in posts:
+            post.media_group_id = 'album'
+        self.source.group = list(reversed(posts))
+        ids = await copy_post(self.source, self.sender, posts[0], -100123)
+        self.assertEqual(ids, {5, 6, 7, 8, 9})
+        self.assertEqual(self.source.requested_ids, list(range(1, 15)))
+        self.sender.send_media_group.assert_awaited_once()
+
+    async def test_source_album_and_media_errors_identify_source(self):
+        post = message(5, photo=media())
+        post.media_group_id = 'album'
+        self.source.get_messages = AsyncMock(side_effect=ChannelInvalid())
+        with self.assertRaisesRegex(CopyError, r'Source album lookup failed \(ChannelInvalid\)'):
+            await copy_post(self.source, self.sender, post, -100123)
+        post.media_group_id = None
+        self.source.download_media = AsyncMock(side_effect=ChannelInvalid())
+        with self.assertRaisesRegex(CopyError, r'Source media download failed \(ChannelInvalid\)'):
+            await copy_post(self.source, self.sender, post, -100123)
+        self.sender.send_photo.assert_not_awaited()
+
+    async def test_channel_error_identifies_destination_and_sending_bot(self):
+        post = message(photo=media())
+        for exc in (ChannelInvalid(), ChatWriteForbidden()):
+            self.sender.send_photo.side_effect = exc
+            with self.subTest(error=type(exc).__name__), self.assertRaises(CopyError) as caught:
+                await copy_post(self.source, self.sender, post, -100123)
+            self.assertIn('Destination send failed', str(caught.exception))
+            self.assertIn('/settings destination ID', str(caught.exception))
+            self.assertIn('/setbot', str(caught.exception))
+
+    async def test_dm_error_explains_starting_sending_bot(self):
+        post = message()
+        post.text = 'hello'
+        self.sender.send_message.side_effect = PeerIdInvalid()
+        with self.assertRaisesRegex(CopyError, 'sending bot and press /start'):
+            await copy_post(self.source, self.sender, post, 12345)
+
+    async def test_large_file_error_names_string_account(self):
+        item = media()
+        item.file_size = BOT_FILE_LIMIT + 1
+        premium = NS(send_document=AsyncMock(side_effect=ChannelInvalid()))
+        with self.assertRaisesRegex(CopyError, 'STRING account'):
+            await copy_post(self.source, self.sender, message(document=item), -100123, large_sender=premium)
 
     async def test_document_keeps_document_type(self):
         item = media()

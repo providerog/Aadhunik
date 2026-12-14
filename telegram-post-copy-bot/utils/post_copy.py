@@ -4,6 +4,8 @@ import os
 import tempfile
 
 from pyrogram import enums
+from pyrogram.errors import (RPCError, ChannelInvalid, ChannelPrivate, PeerIdInvalid,
+                             ChatAdminRequired, ChatWriteForbidden, UserIsBlocked)
 from pyrogram.types import InputMediaAudio, InputMediaDocument, InputMediaPhoto, InputMediaVideo
 
 
@@ -94,6 +96,48 @@ def _metadata(kind, message, thumb):
     return result
 
 
+SOURCE_ACCESS_ERRORS = (ChannelInvalid, ChannelPrivate, PeerIdInvalid)
+DESTINATION_ACCESS_ERRORS = SOURCE_ACCESS_ERRORS + (ChatAdminRequired, ChatWriteForbidden, UserIsBlocked)
+
+
+def _source_failure(stage, exc):
+    detail = f"Source {stage} failed ({type(exc).__name__})."
+    if isinstance(exc, SOURCE_ACCESS_ERRORS):
+        detail += " Check that the /login account can access the source channel."
+    return CopyError(detail)
+
+
+async def _get_album(source, message):
+    # Pyrofork 2.3.69 get_media_group sends zero and negative IDs for early
+    # messages. Request only valid IDs, then select the original media group.
+    first_id = max(1, message.id - 9)
+    try:
+        candidates = await source.get_messages(message.chat.id, list(range(first_id, message.id + 10)), replies=0)
+    except RPCError as exc:
+        raise _source_failure("album lookup", exc) from exc
+    messages = [item for item in candidates if item is not None and
+                getattr(item, "media_group_id", None) == message.media_group_id]
+    if len(messages) < 2 or not any(item.id == message.id for item in messages):
+        raise CopyError("The complete original album could not be retrieved.")
+    return sorted(messages, key=lambda item: item.id)
+
+
+async def _send(target, method, destination, large, *args, **kwargs):
+    try:
+        return await getattr(target, method)(destination, *args, **kwargs)
+    except RPCError as exc:
+        detail = f"Destination send failed ({type(exc).__name__})."
+        if isinstance(exc, DESTINATION_ACCESS_ERRORS):
+            actor = "STRING account" if large else "sending bot configured with /setbot"
+            if destination < 0:
+                detail += f" Check the /settings destination ID and that the {actor} can post there."
+            elif large:
+                detail += f" Check that the {actor} can message the destination."
+            else:
+                detail += " Open the sending bot and press /start, or check the /settings destination ID."
+        raise CopyError(detail) from exc
+
+
 async def _download(source, message, kind, directory):
     media = getattr(message, kind)
     folder = os.path.join(directory, str(message.id))
@@ -104,13 +148,19 @@ async def _download(source, message, kind, directory):
     name = os.path.basename(getattr(media, "file_name", None) or default_name)
     if name in ("", ".", "..") or len(name.encode()) > 240:
         name = default_name
-    path = await source.download_media(message, file_name=os.path.join(folder, name))
+    try:
+        path = await source.download_media(message, file_name=os.path.join(folder, name))
+    except RPCError as exc:
+        raise _source_failure("media download", exc) from exc
     if not path:
         raise CopyError("Media download failed.")
     thumb = None
     thumbs = getattr(media, "thumbs", None)
     if thumbs and kind in ("video", "document", "audio", "animation", "video_note"):
-        thumb = await source.download_media(thumbs[-1].file_id, file_name=os.path.join(folder, "thumbnail.jpg"))
+        try:
+            thumb = await source.download_media(thumbs[-1].file_id, file_name=os.path.join(folder, "thumbnail.jpg"))
+        except RPCError as exc:
+            raise _source_failure("thumbnail download", exc) from exc
         if not thumb:
             raise CopyError("The original thumbnail could not be downloaded.")
     return path, thumb
@@ -119,10 +169,7 @@ async def _download(source, message, kind, directory):
 async def copy_post(source, sender, message, destination, topic=None, large_sender=None):
     """Copy a post or its complete album; return its source message IDs."""
     if getattr(message, "media_group_id", None):
-        messages = await source.get_media_group(message.chat.id, message.id)
-        if len(messages) < 2:
-            raise CopyError("The complete original album could not be retrieved.")
-        messages = sorted(messages, key=lambda item: item.id)
+        messages = await _get_album(source, message)
     else:
         messages = [message]
     kinds = [check_message(item) for item in messages]
@@ -143,7 +190,8 @@ async def copy_post(source, sender, message, destination, topic=None, large_send
             for item, kind in zip(messages, kinds):
                 path, thumb = await _download(source, item, kind, directory)
                 album.append(ALBUM_TYPES[kind](path, **_caption(item), **_metadata(kind, item, thumb)))
-            await target.send_media_group(destination, album, invert_media=getattr(messages[0], "invert_media", None), **reply)
+            await _send(target, "send_media_group", destination, large, album,
+                        invert_media=getattr(messages[0], "invert_media", None), **reply)
         elif kinds[0]:
             item, kind = messages[0], kinds[0]
             path, thumb = await _download(source, item, kind, directory)
@@ -156,9 +204,9 @@ async def copy_post(source, sender, message, destination, topic=None, large_send
                 raise CopyError("This media caption cannot be preserved.")
             if kind in ("photo", "video", "animation"):
                 kwargs["invert_media"] = getattr(item, "invert_media", None)
-            await getattr(target, "send_" + kind)(destination, path, **kwargs, **reply)
+            await _send(target, "send_" + kind, destination, large, path, **kwargs, **reply)
         else:
             item = messages[0]
-            await target.send_message(destination, str(item.text), entities=getattr(item, "entities", None),
-                                      parse_mode=enums.ParseMode.DISABLED, **reply)
+            await _send(target, "send_message", destination, large, str(item.text),
+                        entities=getattr(item, "entities", None), parse_mode=enums.ParseMode.DISABLED, **reply)
     return {item.id for item in messages}
