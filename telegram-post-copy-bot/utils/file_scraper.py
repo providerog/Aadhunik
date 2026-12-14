@@ -1,0 +1,215 @@
+"""Retrieve bot-linked media and create Corning-compatible file links.
+
+The /start interaction is adapted from Corning's GPL-3.0 scraper at
+providerog/Corning, commit 8f110dc0bf4eb897e1faf7505bd6414f4a909a82.
+"""
+
+import asyncio
+import base64
+from copy import copy
+import tempfile
+
+from pyrogram import enums
+from pyrogram.errors import RPCError
+
+from utils.file_selection import MAX_CANDIDATES, choose_media
+from utils.link_rewrite import BOT_LINK, bot_links, rewrite_message
+from utils.post_copy import CopyError, _caption, _download, _metadata, check_message, media_type
+
+
+_locks = {}
+
+
+async def _validate_target(source, username, channel_id):
+    try:
+        account = await source.get_me()
+        if getattr(account, "is_bot", False):
+            raise CopyError("Use /login with a Telegram user account for file-link conversion.")
+        bot = await source.get_chat(username)
+        channel = await source.get_chat(channel_id)
+        if bot.type != enums.ChatType.BOT or channel.type != enums.ChatType.CHANNEL or channel.id != channel_id:
+            raise CopyError("Check the target bot username and numeric DB channel ID.")
+        account_member = await source.get_chat_member(channel_id, account.id)
+        bot_member = await source.get_chat_member(channel_id, bot.id)
+        admins = (enums.ChatMemberStatus.OWNER, enums.ChatMemberStatus.ADMINISTRATOR)
+        if account_member.status not in admins or bot_member.status not in admins:
+            raise CopyError("The /login account and target bot must both be admins of the target DB channel.")
+        privileges = getattr(account_member, "privileges", None)
+        if account_member.status == enums.ChatMemberStatus.ADMINISTRATOR and privileges and not privileges.can_post_messages:
+            raise CopyError("Give the /login account permission to post in the target DB channel.")
+        return account
+    except CopyError:
+        raise
+    except RPCError as exc:
+        raise CopyError(f"Cannot access the target bot or DB channel ({type(exc).__name__}). Check admin access.") from exc
+
+
+async def _candidates(source, peer_id, start_id):
+    found = []
+    count = 0
+    try:
+        async for item in source.get_chat_history(peer_id, limit=101, min_id=start_id):
+            count += 1
+            if count > 100:
+                raise CopyError("Too many source-bot messages; check the conversation and retry.")
+            if (getattr(item, "id", 0) > start_id and
+                    getattr(getattr(item, "chat", None), "id", None) == peer_id and
+                    getattr(getattr(item, "from_user", None), "id", None) == peer_id and
+                    not getattr(item, "outgoing", False)):
+                if getattr(item, "paid_media", None):
+                    raise CopyError("Telegram paid media cannot currently be copied faithfully.")
+                if media_type(item):
+                    found.append(item)
+    except RPCError as exc:
+        raise CopyError(f"Cannot read source bot replies ({type(exc).__name__}).") from exc
+    if len(found) > MAX_CANDIDATES:
+        raise CopyError("Too many candidate files; check the source bot and retry.")
+    return sorted(found, key=lambda item: item.id)
+
+
+def _check_cancel(cancelled):
+    if cancelled and cancelled():
+        raise CopyError("Copy cancelled.")
+
+
+async def _wait_for_candidates(source, peer_id, start_id, cancelled=None):
+    previous = None
+    stable = 0
+    for _ in range(15):
+        await asyncio.sleep(2)
+        _check_cancel(cancelled)
+        items = await _candidates(source, peer_id, start_id)
+        ids = tuple(item.id for item in items)
+        if ids and ids == previous:
+            stable += 1
+            if stable >= 3:
+                return items
+        else:
+            stable = 0
+        previous = ids
+    if previous:
+        return await _candidates(source, peer_id, start_id)
+    raise CopyError("No media received. Complete any join, verification or premium step in the source bot, then retry.")
+
+
+def _fingerprint(item):
+    kind = media_type(item)
+    media = getattr(item, kind, None) if kind else None
+    return (kind, getattr(media, "file_unique_id", None) or getattr(media, "file_id", None))
+
+
+async def _confirm_messages(source, peer_id, selected):
+    try:
+        actual = await source.get_messages(peer_id, [item.id for item in selected], replies=0)
+    except RPCError as exc:
+        raise CopyError(f"Cannot recheck selected source files ({type(exc).__name__}).") from exc
+    by_id = {item.id: item for item in actual if item and not getattr(item, "empty", False)}
+    result = []
+    for item in selected:
+        current = by_id.get(item.id)
+        fingerprint = _fingerprint(item)
+        if (not current or getattr(getattr(current, "chat", None), "id", None) != peer_id or
+                getattr(getattr(current, "from_user", None), "id", None) != peer_id or
+                not fingerprint[1] or _fingerprint(current) != fingerprint):
+            raise CopyError("A selected source file changed or disappeared. Retry and select again.")
+        result.append(current)
+    return result
+
+
+def make_link(username, channel_id, message_ids):
+    if not message_ids or any(not isinstance(mid, int) or mid <= 0 for mid in message_ids):
+        raise CopyError("The stored file IDs are invalid.")
+    if message_ids != list(range(message_ids[0], message_ids[0] + len(message_ids))):
+        raise CopyError("Other messages appeared between stored files. No link was created; uploaded files may remain in the DB channel.")
+    first = message_ids[0] * abs(channel_id)
+    last = message_ids[-1] * abs(channel_id)
+    payload = f"get-{first}" if len(message_ids) == 1 else f"get-{first}-{last}"
+    encoded = base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+    if len(encoded) > 64:
+        raise CopyError("The target link exceeds Telegram's start-parameter limit.")
+    return f"https://t.me/{username}?start={encoded}"
+
+
+async def _store(source, channel_id, selected, cancelled=None):
+    prepared = []
+    for item in selected:
+        clean = copy(item)
+        # The request is for media; source-bot action buttons are not file content.
+        clean.reply_markup = None
+        kind = check_message(clean)
+        if not kind:
+            raise CopyError("The selected item is not supported media.")
+        if kind in ("sticker", "video_note") and getattr(clean, "caption", None):
+            raise CopyError("This media caption cannot be preserved.")
+        prepared.append((clean, kind))
+    ids = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="telegram-filebot-") as directory:
+            for item, kind in prepared:
+                _check_cancel(cancelled)
+                path, thumb = await _download(source, item, kind, directory)
+                _check_cancel(cancelled)
+                kwargs = _metadata(kind, item, thumb)
+                if kind == "document":
+                    kwargs["force_document"] = True
+                if kind not in ("sticker", "video_note"):
+                    kwargs.update(_caption(item))
+                if kind in ("photo", "video", "animation"):
+                    kwargs["invert_media"] = getattr(item, "invert_media", None)
+                result = await getattr(source, "send_" + kind)(channel_id, path, **kwargs)
+                if not result or not getattr(result, "id", None):
+                    raise CopyError("The target DB channel did not confirm a stored file.")
+                ids.append(result.id)
+            _check_cancel(cancelled)
+    except CopyError as exc:
+        if ids:
+            raise CopyError(f"{exc} Some uploaded files may remain in the DB channel.") from exc
+        raise
+    except RPCError as exc:
+        raise CopyError(f"Target DB upload failed ({type(exc).__name__}); already uploaded files may remain.") from exc
+    return ids
+
+
+async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None, on_ambiguous="select"):
+    if on_ambiguous not in ("select", "error"):
+        raise ValueError("Invalid ambiguous-response policy")
+    links = list(dict.fromkeys(link for message in messages for link in bot_links(message)))
+    links = [link for link in links if BOT_LINK.fullmatch(link).group(1).lower() != username.lower()]
+    if not links:
+        return messages
+    account = await _validate_target(source, username, channel_id)
+    replacements = {}
+    for link in links:
+        _check_cancel(cancelled)
+        match = BOT_LINK.fullmatch(link)
+        source_username, payload = match.groups()
+        try:
+            source_bot = await source.get_chat(source_username)
+            if source_bot.type != enums.ChatType.BOT:
+                raise CopyError("The source deep link does not identify a Telegram bot.")
+            lock = _locks.setdefault((account.id, source_bot.id), asyncio.Lock())
+            async with lock:
+                _check_cancel(cancelled)
+                request = await source.send_message(source_bot.id, f"/start {payload}")
+                async def refresh():
+                    return await _candidates(source, source_bot.id, request.id)
+                candidates = await _wait_for_candidates(source, source_bot.id, request.id, cancelled)
+                # Only messages explicitly replying to this request are attributed automatically.
+                if all(getattr(item, "reply_to_message_id", None) == request.id for item in candidates):
+                    selected = candidates
+                elif on_ambiguous == "error":
+                    raise CopyError("Source bot did not identify which files belong to this request. "
+                                    "Queue paused to prevent mixing posts.")
+                else:
+                    selected = await choose_media(control, owner, source, candidates, refresh,
+                                                  context=f"Post {messages[0].id}; source bot @{source_username}.")
+                _check_cancel(cancelled)
+                selected = await _confirm_messages(source, source_bot.id, selected)
+                ids = await _store(source, channel_id, selected, cancelled)
+                replacements[link] = make_link(username, channel_id, ids)
+        except CopyError:
+            raise
+        except RPCError as exc:
+            raise CopyError(f"Source bot request failed ({type(exc).__name__}). Check source access.") from exc
+    _check_cancel(cancelled)
+    return [rewrite_message(message, replacements) for message in messages]
