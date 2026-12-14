@@ -1,3 +1,4 @@
+import asyncio
 import importlib.util
 import sys
 import types
@@ -7,6 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from pyrogram import filters
 from test_post_copy import Source, message, media
+from utils import maintenance
 
 
 def load_batch():
@@ -91,6 +93,40 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(source.requested_ids, list(range(1, 15)))
         sender.send_media_group.assert_awaited_once()
         self.assertIn('Success: 5/5', msg.reply_text.await_args.args[0])
+
+    async def test_update_waits_for_active_batch(self):
+        batch = self.batch
+        uid = 3
+        batch.Z[uid] = {'step':'count','cid':-10055,'sid':7,'lt':'private'}
+        sender = NS()
+        batch.UB[uid] = sender
+        batch.get_ubot = AsyncMock(return_value=sender)
+        batch.get_uclient = AsyncMock(return_value=NS())
+        batch.add_active_batch = AsyncMock()
+        batch.update_batch_progress = AsyncMock()
+        batch.remove_active_batch = AsyncMock()
+        batch.should_cancel = Mock(return_value=False)
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def get_message(*args):
+            entered.set()
+            await release.wait()
+            return NS(id=7)
+        batch.get_msg = AsyncMock(side_effect=get_message)
+        batch.process_msg = AsyncMock(return_value='Copied.')
+        status=NS(id=99, edit=AsyncMock())
+        msg=NS(from_user=NS(id=uid),chat=NS(id=uid),text='1',reply_text=AsyncMock(return_value=status))
+        try:
+            with patch.object(batch.asyncio,'sleep',new=AsyncMock()):
+                task=asyncio.create_task(batch.text_handler(None,msg))
+                await asyncio.wait_for(entered.wait(),1)
+                self.assertFalse(maintenance.begin_update())
+                release.set()
+                await task
+            self.assertTrue(maintenance.begin_update())
+        finally:
+            release.set()
+            maintenance.end_update()
+            maintenance.end_work(('copy',uid))
 
     async def test_batch_skips_already_copied_album_ids(self):
         batch = self.batch

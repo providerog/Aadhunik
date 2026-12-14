@@ -13,6 +13,7 @@ from telethon.sessions import MemorySession
 from telethon.tl import types
 
 from utils.owner_access import install_owner_guards
+from utils import maintenance
 
 
 class OwnerGuardTests(unittest.IsolatedAsyncioTestCase):
@@ -23,6 +24,7 @@ class OwnerGuardTests(unittest.IsolatedAsyncioTestCase):
         await install_owner_guards(self.app, self.telethon, [11, 22])
 
     async def asyncTearDown(self):
+        maintenance.end_update()
         self.app.executor.shutdown(wait=True)
 
     async def dispatch_pyrogram(self, handler_type, event):
@@ -60,7 +62,7 @@ class OwnerGuardTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
         unauthorized = NS(from_user=NS(id=33), answer=AsyncMock())
         await self.dispatch_pyrogram(PreCheckoutQueryHandler, unauthorized)
-        unauthorized.answer.assert_awaited_once_with(success=False, error='This bot is restricted to its owner.')
+        unauthorized.answer.assert_awaited_once_with(success=False, error='Checkout is unavailable.')
         checkout.assert_not_awaited()
         owner = NS(from_user=NS(id=11), answer=AsyncMock())
         await self.dispatch_pyrogram(PreCheckoutQueryHandler, owner)
@@ -89,6 +91,27 @@ class OwnerGuardTests(unittest.IsolatedAsyncioTestCase):
             await self.telethon._dispatch_update(callback)
         self.assertEqual(seen_messages, [11])
         self.assertEqual(seen_callbacks, [11])
+
+    async def test_update_blocks_owner_messages_and_callbacks_until_finished(self):
+        messages = AsyncMock()
+        callbacks = AsyncMock()
+        self.app.add_handler(MessageHandler(messages), group=0)
+        self.app.add_handler(CallbackQueryHandler(callbacks), group=0)
+        await asyncio.sleep(0)
+        self.assertTrue(maintenance.begin_update())
+        message = NS(from_user=NS(id=11, username=None), chat=None, id=1,
+                     successful_payment=None, reply_text=AsyncMock())
+        await self.dispatch_pyrogram(MessageHandler, message)
+        messages.assert_not_awaited()
+        message.reply_text.assert_awaited_once()
+        query = NS(from_user=NS(id=11, username=None), message=None,
+                   inline_message_id=None, answer=AsyncMock())
+        await self.dispatch_pyrogram(CallbackQueryHandler, query)
+        callbacks.assert_not_awaited()
+        query.answer.assert_awaited_once()
+        checkout = NS(from_user=NS(id=11), answer=AsyncMock())
+        await self.dispatch_pyrogram(PreCheckoutQueryHandler, checkout)
+        checkout.answer.assert_awaited_once_with(success=False, error='Checkout is unavailable.')
 
     async def test_checkout_failure_cannot_reach_plugin(self):
         handler = AsyncMock()

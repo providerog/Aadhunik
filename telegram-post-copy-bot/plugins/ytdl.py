@@ -28,6 +28,7 @@ from telethon import events
 from telethon.sync import TelegramClient
 from telethon.tl.types import DocumentAttributeVideo
 from utils.func import get_video_metadata, screenshot
+from utils import maintenance
 from telethon.tl.functions.messages import EditMessageRequest
 from devgagantools import fast_upload
 from concurrent.futures import ThreadPoolExecutor
@@ -176,6 +177,9 @@ async def handler(event):
         return    
  
     url = event.message.text.split()[1]
+    if not maintenance.begin_work(('download', user_id)):
+        await event.reply('An update or download is running. Please try again later.')
+        return
     ongoing_downloads[user_id] = True
  
     try:
@@ -189,6 +193,7 @@ async def handler(event):
         await event.reply(f"**An error occurred:** `{e}`")
     finally:
         ongoing_downloads.pop(user_id, None)
+        maintenance.end_work(('download', user_id))
  
  
 async def fetch_video_info(url, ydl_opts, progress_message, check_duration_and_size):
@@ -229,8 +234,11 @@ async def handler(event):
         return    
  
     url = event.message.text.split()[1]
- 
-     
+    if not maintenance.begin_work(('download', user_id)):
+        await event.reply('An update or download is running. Please try again later.')
+        return
+    ongoing_downloads[user_id] = True
+
     try:
         if "instagram.com" in url:
             await process_video(client, event, url, "INSTA_COOKIES", check_duration_and_size=False)
@@ -244,6 +252,7 @@ async def handler(event):
     finally:
          
         ongoing_downloads.pop(user_id, None)
+        maintenance.end_work(('download', user_id))
  
  
  

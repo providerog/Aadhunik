@@ -34,6 +34,7 @@ async def set(_, message):
         BotCommand("start", "🚀 Start the bot"),
         BotCommand("batch", "🫠 Extract in bulk"),
         BotCommand("single", "Copy a post"),
+        BotCommand("update", "Update and restart the bot"),
         BotCommand("status", "Check account status"),
         BotCommand("login", "🔑 Get into the bot"),
         BotCommand("setbot", "🧸 Add your bot for handling files"),
@@ -81,7 +82,7 @@ help_pages = [
         "8. **/login**\n"
         "> Log into the bot for private channel access\n\n"
         "9. **/batch**\n"
-        "> Bulk extraction for posts (After login)\n\n"
+        "> Copy posts between start and end links (After login)\n\n"
     ),
     (
         "📝 **Bot Commands Overview (2/2)**:\n\n"
@@ -118,7 +119,8 @@ async def send_or_edit_help_page(_, message, page_number):
         await message.delete()
         await message.reply(
             "Commands: /login, /logout, /setbot, /rembot, /single, /batch, "
-            "/settings, /status, /cancel, /stop and /help."
+            "/settings, /status, /update, /cancel, /stop and /help. "
+            "For /batch, send the start and end post links together."
         )
         return
     if page_number < 0 or page_number >= len(help_pages):

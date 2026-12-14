@@ -11,6 +11,8 @@ from utils.func import get_user_data, save_user_data
 from utils.func import get_user_data_key, is_premium_user, E
 from shared_client import app as X
 from utils.post_copy import CopyError, copy_post, parse_destination
+from utils.batch_range import parse_batch_link, parse_batch_range
+from utils import maintenance
 from plugins.start import subscribe as sub
 from utils.custom_filters import login_in_progress
 from utils.encrypt import dcs, ecs
@@ -179,9 +181,9 @@ async def process_cmd(c, m):
         return
     
     Z[uid] = {'step': 'start' if cmd == 'batch' else 'start_single'}
-    await pro.edit(f'Send {"start link..." if cmd == "batch" else "link you to process"}.')
+    await pro.edit('Send the start and end post links in one message (or send them one at a time).' if cmd == 'batch' else 'Send the post link to process.')
 
-@X.on_message(filters.command(['cancel', 'stop']))
+@X.on_message(filters.command(['cancel', 'stop']) & ~login_in_progress)
 async def cancel_cmd(c, m):
     uid = m.from_user.id
     if is_user_active(uid):
@@ -189,12 +191,15 @@ async def cancel_cmd(c, m):
             await m.reply_text('Cancellation requested. The current batch will stop after the current download completes.')
         else:
             await m.reply_text('Failed to request cancellation. Please try again.')
+    elif uid in Z:
+        Z.pop(uid, None)
+        await m.reply_text('Request cancelled.')
     else:
         await m.reply_text('No active batch process found.')
 
 @X.on_message(filters.text & filters.private & ~login_in_progress & ~filters.command([
     'start', 'batch', 'cancel', 'login', 'logout', 'stop', 'set', 
-    'pay', 'redeem', 'gencode', 'single', 'generate', 'keyinfo', 'encrypt', 'decrypt', 'keys', 'setbot', 'rembot']))
+    'pay', 'redeem', 'gencode', 'single', 'generate', 'keyinfo', 'encrypt', 'decrypt', 'keys', 'setbot', 'rembot', 'update']))
 async def text_handler(c, m):
     uid = m.from_user.id
     if uid not in Z: return
@@ -205,14 +210,36 @@ async def text_handler(c, m):
         return
 
     if s == 'start':
-        L = m.text
-        i, d, lt = E(L)
-        if not i or not d:
-            await m.reply_text('Invalid link format.')
-            Z.pop(uid, None)
+        links = m.text.split()
+        if len(links) not in (1, 2):
+            await m.reply_text('Send a start link and an end link from the same channel.')
             return
-        Z[uid].update({'step': 'count', 'cid': i, 'sid': d, 'lt': lt})
-        await m.reply_text('How many messages?')
+        try:
+            if len(links) == 1:
+                parse_batch_link(links[0], E)
+                Z[uid].update({'step': 'end', 'start_link': links[0]})
+                await m.reply_text('Send the end post link.')
+                return
+            i, start, count, lt = parse_batch_range(links[0], links[1], E)
+        except ValueError as exc:
+            await m.reply_text(str(exc))
+            return
+        Z[uid].update({'step': 'count', 'cid': i, 'sid': start, 'lt': lt})
+        await run_batch(c, m, uid, count)
+
+    elif s == 'end':
+        if m.text.isdigit():
+            # Accept the previous start-link/count workflow for compatibility.
+            i, start, lt = parse_batch_link(Z[uid]['start_link'], E)
+            count = int(m.text)
+        else:
+            try:
+                i, start, count, lt = parse_batch_range(Z[uid]['start_link'], m.text.strip(), E)
+            except ValueError as exc:
+                await m.reply_text(str(exc))
+                return
+        Z[uid].update({'step': 'count', 'cid': i, 'sid': start, 'lt': lt})
+        await run_batch(c, m, uid, count)
 
     elif s == 'start_single':
         L = m.text
@@ -245,6 +272,10 @@ async def text_handler(c, m):
             Z.pop(uid, None)
             return
 
+        if not maintenance.begin_work(('copy', uid)):
+            await pt.edit('An update or copy is running. Please try again later.')
+            Z.pop(uid, None)
+            return
         try:
             msg = await get_msg(ubot, uc, i, s, lt)
             if msg:
@@ -255,47 +286,57 @@ async def text_handler(c, m):
         except Exception as e:
             await pt.edit(f'Error: {str(e)[:50]}')
         finally:
+            maintenance.end_work(('copy', uid))
             Z.pop(uid, None)
 
     elif s == 'count':
         if not m.text.isdigit():
-            await m.reply_text('Enter valid number.')
+            await m.reply_text('Enter a valid number.')
             return
-        
-        count = int(m.text)
-        maxlimit = (PREMIUM_LIMIT if not ENABLE_PREMIUM or await is_premium_user(uid)
-                    else FREEMIUM_LIMIT)
+        await run_batch(c, m, uid, int(m.text))
 
-        if count < 1:
-            await m.reply_text('Enter a number greater than zero.')
-            return
 
-        if count > maxlimit:
-            await m.reply_text(f'Maximum limit is {maxlimit}.')
-            return
+async def run_batch(c, m, uid, count):
+    maxlimit = (PREMIUM_LIMIT if not ENABLE_PREMIUM or await is_premium_user(uid)
+                else FREEMIUM_LIMIT)
 
-        Z[uid].update({'step': 'process', 'did': str(m.chat.id), 'num': count})
-        i, s, n, lt = Z[uid]['cid'], Z[uid]['sid'], Z[uid]['num'], Z[uid]['lt']
-        success = 0
-        copied_ids = set()
-        errors = []
+    if count < 1:
+        Z[uid]['step'] = 'end' if 'start_link' in Z[uid] else 'start'
+        await m.reply_text('Enter a number greater than zero or send a valid range.')
+        return
 
-        pt = await m.reply_text('Processing batch...')
-        uc = await get_uclient(uid)
-        ubot = UB.get(uid)
-        if not uc and lt == 'public':
-            uc = ubot
-        
-        if not uc or not ubot:
-            await pt.edit('Missing client setup')
-            Z.pop(uid, None)
-            return
-            
-        if is_user_active(uid):
-            await pt.edit('Active task exists')
-            Z.pop(uid, None)
-            return
-        
+    if count > maxlimit:
+        Z[uid]['step'] = 'end' if 'start_link' in Z[uid] else 'start'
+        await m.reply_text(f'Maximum limit is {maxlimit}. Send a smaller range.')
+        return
+
+    Z[uid].update({'step': 'process', 'did': str(m.chat.id), 'num': count})
+    i, s, n, lt = Z[uid]['cid'], Z[uid]['sid'], Z[uid]['num'], Z[uid]['lt']
+    success = 0
+    copied_ids = set()
+    errors = []
+
+    pt = await m.reply_text('Processing batch...')
+    uc = await get_uclient(uid)
+    ubot = UB.get(uid)
+    if not uc and lt == 'public':
+        uc = ubot
+
+    if not uc or not ubot:
+        await pt.edit('Missing client setup')
+        Z.pop(uid, None)
+        return
+
+    if is_user_active(uid):
+        await pt.edit('Active task exists')
+        Z.pop(uid, None)
+        return
+
+    if not maintenance.begin_work(('copy', uid)):
+        await pt.edit('An update or copy is running. Please try again later.')
+        Z.pop(uid, None)
+        return
+    try:
         await add_active_batch(uid, {
             "total": n,
             "current": 0,
@@ -303,44 +344,42 @@ async def text_handler(c, m):
             "cancel_requested": False,
             "progress_message_id": pt.id
             })
-        
-        try:
-            for j in range(n):
-                
-                if should_cancel(uid):
-                    await pt.edit(f'Cancelled at {j}/{n}. Success: {success}')
-                    break
-                
-                await update_batch_progress(uid, j, success)
-                
-                mid = int(s) + j
-                
-                if mid in copied_ids:
-                    success += 1
-                    continue
-                try:
-                    msg = await get_msg(ubot, uc, i, mid, lt)
-                    if msg:
-                        res = await process_msg(ubot, uc, msg, str(m.chat.id), lt, uid, i, copied_ids)
-                        if res == 'Copied.':
-                            success += 1
-                        else:
-                            errors.append(f'{mid}: {res}')
+        for j in range(n):
+
+            if should_cancel(uid):
+                await pt.edit(f'Cancelled at {j}/{n}. Success: {success}')
+                break
+
+            await update_batch_progress(uid, j, success)
+
+            mid = int(s) + j
+
+            if mid in copied_ids:
+                success += 1
+                continue
+            try:
+                msg = await get_msg(ubot, uc, i, mid, lt)
+                if msg:
+                    res = await process_msg(ubot, uc, msg, str(m.chat.id), lt, uid, i, copied_ids)
+                    if res == 'Copied.':
+                        success += 1
                     else:
-                        errors.append(f'{mid}: Message not found or no access.')
-                except Exception as exc:
-                    errors.append(f'{mid}: {type(exc).__name__}')
-                await asyncio.sleep(10)
+                        errors.append(f'{mid}: {res}')
+                else:
+                    errors.append(f'{mid}: Message not found or no access.')
+            except Exception as exc:
+                errors.append(f'{mid}: {type(exc).__name__}')
+            await asyncio.sleep(10)
 
-            if not should_cancel(uid):
-                details = '\n'.join(errors[:5])
-                if len(errors) > 5:
-                    details += f'\n... and {len(errors) - 5} more errors.'
-                await m.reply_text(f'Batch completed. Success: {success}/{n}' + (f'\n{details}' if details else ''))
-        
-        finally:
+        if not should_cancel(uid):
+            details = '\n'.join(errors[:5])
+            if len(errors) > 5:
+                details += f'\n... and {len(errors) - 5} more errors.'
+            await m.reply_text(f'Batch completed. Success: {success}/{n}' + (f'\n{details}' if details else ''))
+
+    finally:
+        try:
             await remove_active_batch(uid)
+        finally:
+            maintenance.end_work(('copy', uid))
             Z.pop(uid, None)
-
-
-

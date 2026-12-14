@@ -5,6 +5,7 @@ import asyncio
 from pyrogram import StopPropagation as PyrogramStopPropagation
 from pyrogram.handlers import CallbackQueryHandler, MessageHandler, PreCheckoutQueryHandler
 from telethon import events
+from utils import maintenance
 
 
 async def install_owner_guards(app, client, owner_ids):
@@ -23,20 +24,30 @@ async def install_owner_guards(app, client, owner_ids):
             return
         if not allowed(getattr(message, "from_user", None)):
             raise PyrogramStopPropagation
+        if maintenance.is_updating():
+            try:
+                await message.reply_text("Update in progress. Please wait.")
+            finally:
+                raise PyrogramStopPropagation
 
     async def guard_callback(_, query):
         if not allowed(getattr(query, "from_user", None)):
             raise PyrogramStopPropagation
+        if maintenance.is_updating():
+            try:
+                await query.answer("Update in progress. Please wait.")
+            finally:
+                raise PyrogramStopPropagation
 
     async def guard_checkout(_, query):
-        if not allowed(getattr(query, "from_user", None)):
+        if not allowed(getattr(query, "from_user", None)) or maintenance.is_updating():
             try:
-                await query.answer(success=False, error="This bot is restricted to its owner.")
+                await query.answer(success=False, error="Checkout is unavailable.")
             finally:
                 raise PyrogramStopPropagation
 
     async def guard_telethon(event):
-        if getattr(event, "sender_id", None) not in owners:
+        if getattr(event, "sender_id", None) not in owners or maintenance.is_updating():
             raise events.StopPropagation
 
     # Telethon calls handlers in registration order. These must be installed
