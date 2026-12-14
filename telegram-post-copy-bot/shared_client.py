@@ -3,15 +3,22 @@
 # See LICENSE file in the repository root for full license text.
 
 from telethon import TelegramClient
-from config import API_ID, API_HASH, BOT_TOKEN, STRING
+from config import API_ID, API_HASH, BOT_TOKEN, STRING, OWNER_ID
 from pyrogram import Client
+from utils.owner_access import install_owner_guards
 import sys
 
 client = TelegramClient("telethonbot", API_ID, API_HASH)
 app = Client("pyrogrambot", api_id=API_ID, api_hash=API_HASH, bot_token=BOT_TOKEN)
 userbot = Client("4gbbot", api_id=API_ID, api_hash=API_HASH, session_string=STRING)
 
+_guards_installed = False
+
 async def start_client():
+    global _guards_installed
+    if not _guards_installed:
+        await install_owner_guards(app, client, OWNER_ID)
+        _guards_installed = True
     if not client.is_connected():
         await client.start(bot_token=BOT_TOKEN)
         print("SpyLib started...")

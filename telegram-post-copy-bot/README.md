@@ -57,7 +57,13 @@ This customization keeps the original media type, caption text, supported Telegr
 
 <!-- coderabbit-ai-generated-section:v1:9a65ac1f559f25ad394d02b0738449a4b201eb7f4a93223fcd48261567c872f0 -->
 
-**Join Channel and Premium are disabled by default.** Any user who can chat with the bot can use `/single` and `/batch` without payment or channel membership; each user still needs access to their own source channel.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e644d989f72954c13c38db02202dac05a82b4b679e54fae002a2aa05e7d9f491 -->
+
+**Owner access only.** Set `OWNER_ID` to your numeric Telegram user ID in `.env`; to allow more owners, separate their IDs with spaces. The bot refuses to start if no valid owner IDs are configured. Join Channel and Premium are disabled by default.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 --> The maximum batch size uses `PREMIUM_LIMIT` (default 500). To turn the original features back on later, set `ENABLE_FORCE_SUB=true` and a valid `FORCE_SUB` channel ID, or set `ENABLE_PREMIUM=true`, then restart the bot. Run `/set` as owner to refresh the command menu. Previously completed payments are still processed; new checkouts are rejected while Premium is disabled.
 
