@@ -122,9 +122,10 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_queued_received_media_uses_control_bot_to_download(self):
         async def get_setting(uid, key, default=None):
-            return '-100123' if key == 'chat_id' else None
+            return '-100123' if key == 'chat_id' else {'active': 'target_bot', 'bots': {'target_bot': -100777}}
         self.batch.get_user_data_key = AsyncMock(side_effect=get_setting)
         received = message(1, photo=media())
+        received.caption = 'https://t.me/target_bot?start=abc'
         control_source, sender = Source(), NS(send_photo=AsyncMock())
         result = await self.batch.process_msg(sender, NS(), received, '3', 'private', 3, 3,
                                               post_source=control_source, on_ambiguous='error')
@@ -149,6 +150,7 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         posts = [message(id, photo=media()) for id in range(5, 10)]
         for post in posts:
             post.media_group_id = 'album'
+        posts[0].caption = 'https://t.me/target_bot?start=abc'
         source = Source(group=posts)
         source.get_messages = AsyncMock(wraps=source.get_messages)
         sender = NS(send_media_group=AsyncMock())
@@ -157,7 +159,9 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         batch.get_ubot = AsyncMock(return_value=sender)
         batch.get_uclient = AsyncMock(return_value=source)
         batch.get_msg = AsyncMock(side_effect=lambda c, u, i, mid, lt: posts[mid - 5])
-        batch.get_user_data_key = AsyncMock(return_value='-100123')
+        async def get_setting(uid, key, default=None):
+            return '-100123' if key == 'chat_id' else {'active': 'target_bot', 'bots': {'target_bot': -100777}}
+        batch.get_user_data_key = AsyncMock(side_effect=get_setting)
         batch.add_active_batch = AsyncMock()
         batch.update_batch_progress = AsyncMock()
         batch.remove_active_batch = AsyncMock()
@@ -169,6 +173,9 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         source.get_messages.assert_awaited_once()
         self.assertEqual(source.requested_ids, list(range(1, 15)))
         sender.send_media_group.assert_awaited_once()
+        album = sender.send_media_group.await_args.args[1]
+        self.assertEqual(album[0].caption, 'Here is your link🖇️:\n\nhttps://t.me/target_bot?start=abc')
+        self.assertTrue(all(not item.caption for item in album[1:]))
         self.assertIn('Success: 5/5', msg.reply_text.await_args.args[0])
 
     async def test_update_waits_for_active_batch(self):
@@ -210,7 +217,7 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         uid = 3
         sender = NS(send_message=AsyncMock())
         source = NS()
-        post = NS(id=7, text='hello', entities=None, media_group_id=None)
+        post = NS(id=7, text='https://t.me/source_bot?start=abc', entities=None, media_group_id=None)
         batch.Z[uid] = {'step':'count', 'cid':-10055, 'sid':7, 'lt':'private'}
         batch.UB[uid] = sender
         batch.get_ubot = AsyncMock(return_value=sender)
@@ -227,7 +234,9 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         async def convert(source, control, owner, messages, username, channel, cancelled=None):
             entered.set()
             await release.wait()
-            return messages
+            from utils.link_rewrite import rewrite_message
+            return [rewrite_message(item, {'https://t.me/source_bot?start=abc':
+                                           'https://t.me/target_bot?start=abc'}) for item in messages]
         batch.convert_links = AsyncMock(side_effect=convert)
         status = NS(id=99, edit=AsyncMock())
         message = NS(from_user=NS(id=uid), chat=NS(id=uid), text='1', reply_text=AsyncMock(return_value=status))
@@ -270,7 +279,7 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         batch.update_batch_progress = AsyncMock()
         batch.remove_active_batch = AsyncMock()
         batch.should_cancel = Mock(return_value=False)
-        async def copied(*args):
+        async def copied(*args, **kwargs):
             args[-1].update({10, 11})
             return 'Copied.'
         batch.process_msg = AsyncMock(side_effect=copied)

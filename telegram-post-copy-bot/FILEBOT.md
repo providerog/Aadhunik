@@ -25,7 +25,13 @@ Bot sirf us request se clearly linked replies automatic select karta hai. Automa
 
 <!-- coderabbit-ai-generated-section:v1:09f8193037ae52f8fa24d30e3e205d9125d78c3a50ce2336a04e10a71949d4a8 -->
 
-/single aur /batch mein original media, caption aur supported formatting rakhi jati hai; recognised bot deep links badalte hain. /queue mein media rakha jata hai, caption sirf pehle bot link ke quote mein badalta hai aur bina bot link wali post skip hoti hai.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:480f4b95e53098aa3a29e938539ffc830094c91d913ae120161c290fb5b78511 -->
+
+/single, /batch aur /queue mein media rakha jata hai. Caption mein sirf “Here is your link🖇️:” aur pehla bot link quote mein aata hai; extra text aur buttons hatte hain. Bina bot link wali post skip hoti hai.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 --> File-sharing bot apne retrieval settings ke mutabik files dikha sakta hai aur Corning files ko album ki jagah alag messages mein bhej sakta hai. Agar stored file IDs ke beech koi aur DB message aa jaye, link nahi banega. Upload ya post fail hone par kuch uploaded files DB channel mein reh sakti hain.
 

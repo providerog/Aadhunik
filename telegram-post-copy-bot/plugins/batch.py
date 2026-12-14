@@ -149,7 +149,7 @@ async def get_uclient(uid):
         return None
 
 
-async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None, on_ambiguous="select", queue_format=False):
+async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None, on_ambiguous="select", queue_format=True, skipped_ids=None):
     try:
         cfg_chat = await get_user_data_key(uid, 'chat_id', None)
         destination, topic = parse_destination(cfg_chat, d)
@@ -183,7 +183,9 @@ async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None,
         if copied_ids is not None:
             copied_ids.update(ids)
         return 'Copied.'
-    except SkipPost:
+    except SkipPost as exc:
+        if skipped_ids is not None:
+            skipped_ids.update(getattr(exc, 'message_ids', ()))
         return 'Skipped.'
     except CopyError as exc:
         return f'Error: {exc}'
@@ -356,7 +358,9 @@ async def run_batch(c, m, uid, count):
     Z[uid].update({'step': 'process', 'did': str(m.chat.id), 'num': count})
     i, s, n, lt = Z[uid]['cid'], Z[uid]['sid'], Z[uid]['num'], Z[uid]['lt']
     success = 0
+    skipped = 0
     copied_ids = set()
+    skipped_ids = set()
     errors = []
 
     pt = await m.reply_text('Processing batch...')
@@ -400,12 +404,18 @@ async def run_batch(c, m, uid, count):
             if mid in copied_ids:
                 success += 1
                 continue
+            if mid in skipped_ids:
+                skipped += 1
+                continue
             try:
                 msg = await get_msg(ubot, uc, i, mid, lt)
                 if msg:
-                    res = await process_msg(ubot, uc, msg, str(m.chat.id), lt, uid, i, copied_ids)
+                    res = await process_msg(ubot, uc, msg, str(m.chat.id), lt, uid, i, copied_ids,
+                                            skipped_ids=skipped_ids)
                     if res == 'Copied.':
                         success += 1
+                    elif res == 'Skipped.':
+                        skipped += 1
                     else:
                         errors.append(f'{mid}: {res}')
                 else:
@@ -418,7 +428,9 @@ async def run_batch(c, m, uid, count):
             details = '\n'.join(errors[:5])
             if len(errors) > 5:
                 details += f'\n... and {len(errors) - 5} more errors.'
-            await m.reply_text(f'Batch completed. Success: {success}/{n}' + (f'\n{details}' if details else ''))
+            await m.reply_text(f'Batch completed. Success: {success}/{n}' +
+                               (f'; Skipped: {skipped}' if skipped else '') +
+                               (f'\n{details}' if details else ''))
 
     finally:
         try:

@@ -178,7 +178,11 @@ async def copy_post(source, sender, message, destination, topic=None, large_send
         messages = [message]
     if preprocess:
         original_ids = [item.id for item in messages]
-        messages = preprocess(messages)
+        try:
+            messages = preprocess(messages)
+        except SkipPost as exc:
+            exc.message_ids = original_ids
+            raise
         if [item.id for item in messages] != original_ids:
             raise CopyError("The prepared post is incomplete or out of order.")
     kinds = [check_message(item) for item in messages]
