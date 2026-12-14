@@ -7,12 +7,13 @@ from telethon import events
 from datetime import timedelta
 from config import OWNER_ID
 from utils.func import add_premium_user, is_private_chat
-from pyrogram import filters
+from pyrogram import enums, filters
 from pyrogram.types import InlineKeyboardButton as IK, InlineKeyboardMarkup as IKM
 from config import OWNER_ID, JOIN_LINK as JL , ADMIN_CONTACT as AC, ENABLE_FORCE_SUB, ENABLE_PREMIUM
 import base64 as spy
 from utils.func import a1, a2, a3, a4, a5, a7, a8, a9, a10, a11
 from plugins.start import subscribe
+from utils.bot_ui import WELCOME, dashboard_buttons
 
 
 @bot_client.on(events.NewMessage(pattern='/add'))
@@ -85,26 +86,21 @@ async def start_handler(client, message):
     b2 = int(spy.b64decode(a2).decode())
     b3 = spy.b64decode(a3).decode()
     b4 = spy.b64decode(a4).decode()
-    b6 = spy.b64decode(a7).decode()
-    b7 = spy.b64decode(a8).decode()
-    b8 = spy.b64decode(a9).decode()
-    b9 = spy.b64decode(a10).decode()
-    b10 = spy.b64decode(a11).decode()
-
-    tm = await getattr(app, b3)(b1, b2)
-
-    pb = getattr(tm, spy.b64decode(attr1.encode()).decode())
-    fd = getattr(pb, spy.b64decode(attr2.encode()).decode())
-
-    buttons = []
+    buttons = dashboard_buttons()
     if ENABLE_FORCE_SUB:
-        buttons.append([IK(b7, url=JL)])
+        buttons.append([IK(spy.b64decode(a8).decode(), url=JL)])
     if ENABLE_PREMIUM:
-        buttons.append([IK(b8, url=AC)])
-    kb = IKM(buttons) if buttons else None
+        buttons.append([IK(spy.b64decode(a9).decode(), url=AC)])
+    kb = IKM(buttons)
+
+    try:
+        tm = await getattr(app, b3)(b1, b2)
+        pb = getattr(tm, spy.b64decode(attr1.encode()).decode())
+        fd = getattr(pb, spy.b64decode(attr2.encode()).decode())
+    except Exception:
+        await message.reply_text(WELCOME, parse_mode=enums.ParseMode.HTML, reply_markup=kb)
+        return
 
     await getattr(message, b4)(
-        fd,
-        caption=b6,
-        reply_markup=kb
+        fd, caption=WELCOME, parse_mode=enums.ParseMode.HTML, reply_markup=kb
     )

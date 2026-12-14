@@ -12,6 +12,7 @@ from plugins.settings import active_conversations
 from shared_client import app
 from utils import maintenance
 from utils.batch_range import parse_batch_link
+from utils.bot_ui import CommandMessage, queue_keyboard
 from utils.custom_filters import get_user_step
 from utils.link_rewrite import bot_links
 from utils.post_copy import CopyError, media_type
@@ -101,9 +102,10 @@ async def _process(state, item):
     return result
 
 
-async def _notify(owner, text):
+async def _notify(owner, text, reply_markup=None):
     try:
-        await app.send_message(owner, text, parse_mode=enums.ParseMode.DISABLED)
+        options = {'reply_markup': reply_markup} if reply_markup else {}
+        await app.send_message(owner, text, parse_mode=enums.ParseMode.DISABLED, **options)
     except Exception:
         # A temporary notification failure must not discard pending work.
         pass
@@ -148,7 +150,8 @@ async def _worker(state):
                 state.paused = True
                 await _notify(state.owner, f'Queue paused: {result}\n'
                               'Check the source and destination. Use /queue retry or /queue skip. '
-                              'Check the destination before retrying to avoid duplicates.')
+                              'Check the destination before retrying to avoid duplicates.',
+                              reply_markup=queue_keyboard(paused=True))
     finally:
         cancelled = maintenance.is_cancelled(key)
         queues.pop(state.owner, None)
@@ -197,9 +200,12 @@ async def queue_command(_, message):
         except Exception:
             maintenance.end_work(('copy', owner))
             raise
-        await message.reply_text('Queue started. Send post links, one per line, or send posts. '
-                                 'After all Added confirmations, /queue done starts processing; /stop cancels. '
-                                 'A restart clears the queue.')
+        await message.reply_text(
+            '<b>✦ 𝐐𝐮𝐞𝐮𝐞 𝐑𝐞𝐚𝐝𝐲 ✦</b>\n\n'
+            '<blockquote>Post links alag lines mein bhejein, ya posts forward karein.</blockquote>\n\n'
+            'Sabhi Added confirmations ke baad ▶️ Start dabayein ya /queue done bhejein.\n'
+            '/stop se queue rukegi. Restart par queue clear ho jayegi.',
+            parse_mode=enums.ParseMode.HTML, reply_markup=queue_keyboard())
         return
     if len(args) != 1 or args[0].lower() not in ('done', 'status', 'retry', 'skip'):
         await message.reply_text('Use /queue, /queue status, /queue done, /queue retry or /queue skip.')
@@ -232,6 +238,19 @@ async def queue_command(_, message):
         state.paused = False
         state.event.set()
         await message.reply_text('Skipped the paused post.')
+
+
+@app.on_callback_query(filters.regex(r'^qctl:(done|status|retry|skip)$'))
+async def queue_control_callback(client, query):
+    owner = getattr(getattr(query, 'from_user', None), 'id', None)
+    message = getattr(query, 'message', None)
+    if owner not in OWNER_ID or getattr(getattr(message, 'chat', None), 'id', None) != owner:
+        await query.answer('This menu is only available to the owner.', show_alert=True)
+        return
+    action = query.data.split(':', 1)[1]
+    await query.answer()
+    request = CommandMessage(query, ['queue', action])
+    await queue_command(client, request)
 
 
 @app.on_message(filters.private & filters.incoming, group=1)

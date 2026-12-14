@@ -3,10 +3,11 @@
 # See LICENSE file in the repository root for full license text.
 
 from shared_client import app
-from pyrogram import filters
+from pyrogram import enums, filters
 from pyrogram.errors import UserNotParticipant
 from pyrogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 from config import LOG_GROUP, OWNER_ID, FORCE_SUB, ENABLE_FORCE_SUB, ENABLE_PREMIUM
+from utils.bot_ui import HELP, dashboard_keyboard
 
 async def subscribe(app, message):
     if ENABLE_FORCE_SUB and FORCE_SUB:
@@ -73,18 +74,7 @@ async def set(_, message):
     await message.reply("Command menu update ho gaya.")
 
 
-COMMON_HELP = (
-    "**Bot commands**\n"
-    "/single - Ek post ka link bhejkar copy karein.\n"
-    "/batch - Pehla aur aakhri post link bhejein.\n"
-    "/queue - Post links ya forwarded posts bhejein; sabke Added confirmations ke baad /queue done bhejein.\n"
-    "/queue status - Progress dekhein; /queue retry ya /queue skip se paused queue chalayein.\n"
-    "/filebot add @username -100DB_CHANNEL_ID - File bot add karein; /filebot se baaki options dekhein.\n"
-    "/login - Source account login; /setbot - Sending bot set; /settings - Destination set.\n"
-    "/logout - Account logout; /rembot - Sending bot remove; /status - Account status.\n"
-    "/update - Bot update; /set - Command menu refresh; /stop aur /cancel - Current kaam rokein.\n"
-    "/help - Yeh commands dobara dekhein."
-)
+COMMON_HELP = HELP
 
 
 help_pages = [
@@ -142,7 +132,8 @@ help_pages = [
 async def send_or_edit_help_page(_, message, page_number):
     if not ENABLE_PREMIUM:
         await message.delete()
-        await message.reply(COMMON_HELP)
+        await message.reply(COMMON_HELP, parse_mode=enums.ParseMode.HTML,
+                            reply_markup=dashboard_keyboard())
         return
     if page_number < 0 or page_number >= len(help_pages):
         return

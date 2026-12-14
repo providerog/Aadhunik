@@ -6,6 +6,8 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
+from pyrogram import raw
+from pyrogram.parser.html import HTML
 from utils import maintenance
 from utils.post_copy import CopyError
 from test_batch_integration import load_batch
@@ -13,7 +15,8 @@ from test_post_copy import Source, message as source_message
 
 
 def load_queue():
-    app = NS(on_message=lambda *a, **kw: lambda fn: fn, send_message=AsyncMock())
+    app = NS(on_message=lambda *a, **kw: lambda fn: fn,
+             on_callback_query=lambda *a, **kw: lambda fn: fn, send_message=AsyncMock())
     def parse(link):
         match = re.match(r'https://t\.me/(?:c/(\d+)|([a-z_]+))/(\d+)', link)
         return ((f'-100{match.group(1)}' if match.group(1) else match.group(2)),
@@ -252,6 +255,52 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.success, 1)
         self.assertNotIn(7, self.plugin.queues)
         self.assertIn('Queue finished', self.app.send_message.await_args.args[1])
+
+    async def test_queue_buttons_call_existing_actions_and_reject_other_users(self):
+        start = message(command=['queue'])
+        await self.plugin.queue_command(None, start)
+        parsed = await HTML(None).parse(start.reply_text.await_args.args[0])
+        self.assertTrue(any(isinstance(entity, raw.types.MessageEntityBlockquote) for entity in parsed['entities']))
+        self.assertEqual([button.callback_data for button in
+                          start.reply_text.await_args.kwargs['reply_markup'].inline_keyboard[0]],
+                         ['qctl:done', 'qctl:status'])
+        state = self.plugin.queues[7]
+        await self.plugin.queue_input(None, message(text='https://t.me/example/1'))
+        self.batch.get_msg.return_value = NS(id=1, chat=NS(id='example'), media_group_id=None)
+        self.batch.process_msg.return_value = 'Copied.'
+        reply = NS(chat=NS(id=7), reply_text=AsyncMock())
+        forbidden = NS(from_user=NS(id=8), message=reply, data='qctl:done', answer=AsyncMock())
+        await self.plugin.queue_control_callback(None, forbidden)
+        self.assertFalse(state.closed)
+        self.assertTrue(forbidden.answer.await_args.kwargs['show_alert'])
+        query = NS(from_user=NS(id=7), message=reply, data='qctl:done', answer=AsyncMock())
+        await self.plugin.queue_control_callback(None, query)
+        await asyncio.wait_for(state.task, 1)
+        self.assertEqual(state.success, 1)
+        query.answer.assert_awaited_once()
+
+    async def test_paused_queue_notification_has_retry_and_skip_buttons(self):
+        state = self.plugin.OwnerQueue(7, NS(), NS(), closed=True)
+        self.plugin.queues[7] = state
+        maintenance.begin_work(('copy', 7))
+        state.pending.append(self.plugin.QueueItem('link', ('example', 1, 'public')))
+        self.batch.get_msg.return_value = NS(id=1, chat=NS(id='example'), media_group_id=None)
+        self.batch.process_msg.return_value = 'Error: cannot verify media'
+        worker = asyncio.create_task(self.plugin._worker(state))
+        try:
+            await eventually(lambda: state.paused)
+            keyboard = self.app.send_message.await_args.kwargs['reply_markup']
+            self.assertEqual([button.callback_data for button in keyboard.inline_keyboard[0]],
+                             ['qctl:retry', 'qctl:skip'])
+            query = NS(from_user=NS(id=7), message=NS(chat=NS(id=7), reply_text=AsyncMock()),
+                       data='qctl:skip', answer=AsyncMock())
+            await self.plugin.queue_control_callback(None, query)
+            await asyncio.wait_for(worker, 1)
+            self.assertEqual(state.skipped, 1)
+        finally:
+            if not worker.done():
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
 
     async def test_notification_failure_does_not_discard_other_posts(self):
         state = self.plugin.OwnerQueue(7, NS(), NS(), closed=True)

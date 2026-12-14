@@ -83,8 +83,18 @@ class FeatureSwitchTests(unittest.IsolatedAsyncioTestCase):
                 message = NS(reply_photo=AsyncMock())
                 await module.start_handler(NS(), message)
                 keyboard = message.reply_photo.await_args.kwargs['reply_markup']
-                actual = [row[0].text for row in keyboard.inline_keyboard] if keyboard else []
-                self.assertEqual(actual, expected)
+                actual = [button.text for row in keyboard.inline_keyboard for button in row]
+                self.assertEqual(actual[:6], ['📥 Single', '📚 Batch', '🗂 Queue', '🤖 File Bots', '⚙️ Setup', '📖 Help'])
+                self.assertEqual(actual[6:], expected)
+
+    async def test_welcome_falls_back_to_text_if_banner_is_unavailable(self):
+        module = load_premium()
+        module.app.get_messages.side_effect = RuntimeError('image unavailable')
+        message = NS(reply_photo=AsyncMock(), reply_text=AsyncMock())
+        await module.start_handler(NS(), message)
+        message.reply_photo.assert_not_awaited()
+        self.assertIn('𝐏𝐨𝐬𝐭', message.reply_text.await_args.args[0])
+        self.assertIsNotNone(message.reply_text.await_args.kwargs['reply_markup'])
 
     async def test_no_premium_commands_in_menu_or_help_when_disabled(self):
         module = load_start()
