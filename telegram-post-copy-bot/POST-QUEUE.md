@@ -24,7 +24,13 @@ Queue mein kisi file ko manually select nahi karna padta. Har post ka pehla bot 
 
 <!-- coderabbit-ai-generated-section:v1:23f15c0843397ff06cde778179a4e43fd6407bb047ce6b94c4aad206376ef070 -->
 
-Source bot ke unlinked replies bhi automatic process hote hain. Sirf serial processing se unki matching prove nahi hoti: doosri request ki late file mix ho sakti hai, aur final check ke baad aane wali file chhoot sakti hai. Conflict ya error par queue pause hoti hai; source aur destination check karke `/queue retry` ya `/queue skip` bhejein. Retry se pehle destination check karein, kyunki pichli posting ka result unknown ho to duplicate ho sakta hai.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fb132e8c5909b152d17559839394d1bcfa22a5e472e073c7a9e26dc4c2bd3146 -->
+
+Sirf current request se judi files automatic process hoti hain. Agar source bot files ko request se link nahi karta, queue rukti hai aur koi post publish nahi hoti. Aage badhne ke liye /queue skip use karein. Agar pichli posting ka result unknown tha, retry se pehle destination check karein.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

@@ -198,8 +198,13 @@ async def _store(source, channel_id, selected, cancelled=None):
     return [message.id for message in stored]
 
 
+def _require_request_match(items, request_id):
+    if any(getattr(item, "reply_to_message_id", None) != request_id for item in items):
+        raise CopyError("Source bot did not link every file to this request. No post was published.")
+
+
 async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None, on_ambiguous="auto"):
-    # Existing callers may still pass "select"; it now follows automatic selection.
+    # Keep accepting existing policy names; none can publish unverified files.
     if on_ambiguous not in ("auto", "select", "error"):
         raise ValueError("Invalid ambiguous-response policy")
     links = list(dict.fromkeys(link for message in messages for link in bot_links(message)))
@@ -228,12 +233,10 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
                 candidates = await _wait_for_candidates(source, source_bot.id, request.id, cancelled)
                 selected, ids, observed = [], [], []
                 while True:
-                    if on_ambiguous == "error" and any(
-                            getattr(item, "reply_to_message_id", None) != request.id for item in candidates):
-                        raise CopyError("Source bot did not identify which files belong to this request. "
-                                        "Queue paused to prevent mixing posts.")
+                    _require_request_match(candidates, request.id)
                     _check_cancel(cancelled)
                     checked = await _confirm_messages(source, source_bot.id, candidates)
+                    _require_request_match(checked, request.id)
                     if (len(checked) < len(observed) or any(
                             before.id != after.id or _fingerprint(before) != _fingerprint(after)
                             for before, after in zip(observed, checked))):
@@ -245,6 +248,7 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
                     _check_cancel(cancelled)
                     try:
                         latest = await _candidates(source, source_bot.id, request.id)
+                        _require_request_match(latest, request.id)
                     except CopyError as exc:
                         raise CopyError(f"{exc} Uploaded files may remain in the DB channel.") from exc
                     if (len(latest) < len(selected) or any(

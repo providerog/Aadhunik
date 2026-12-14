@@ -215,11 +215,11 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         sender.send_message.assert_awaited_once()
         self.assertEqual(sender.send_message.await_args.args[1], 'Here is your link🖇️:\n\n' + target)
 
-    async def test_queue_automatically_processes_unlinked_files_one_post_at_a_time(self):
+    async def test_queue_automatically_processes_linked_files_one_post_at_a_time(self):
         actual = load_batch()
         self.plugin.batch = actual
         events, saved = [], {}
-        candidates = {10: [file_item(11)], 20: [file_item(21)]}
+        candidates = {10: [file_item(11, reply=10)], 20: [file_item(21, reply=20)]}
         admin = NS(status=enums.ChatMemberStatus.ADMINISTRATOR, privileges=NS(can_post_messages=True))
         posts = {
             1: NS(id=1, chat=NS(id='example'), media_group_id=None, text='https://t.me/source_bot?start=a', entities=None),

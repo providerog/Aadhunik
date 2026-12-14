@@ -109,25 +109,18 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(CopyError, 'both be admins'):
             await scraper._validate_target(source, 'target_bot', -100123)
 
-    async def test_unattributed_replies_are_selected_automatically(self):
-        candidates = [item(11), item(12)]
+    async def test_late_unlinked_media_blocks_upload_without_confirmation(self):
+        source = target_client()
+        candidates = [item(11, reply=10), item(12)]
         post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None)
-        for policy in ('auto', 'select'):
-            with self.subTest(policy=policy):
-                source = target_client()
-                control = NS(send_message=AsyncMock(), send_photo=AsyncMock())
-                with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=candidates)), \
-                     patch.object(scraper, '_candidates', new=AsyncMock(return_value=candidates)), \
-                     patch.object(scraper, '_confirm_messages', new=AsyncMock(return_value=candidates)), \
-                     patch.object(scraper, '_store', new=AsyncMock(return_value=[31, 32])) as store, \
-                     patch.object(selection, 'choose_media', new=AsyncMock()) as choose:
-                    result = await scraper.convert_links(source, control, 7, [post], 'target_bot', -100123, on_ambiguous=policy)
-                self.assertEqual(store.await_args.args[2], candidates)
-                self.assertEqual(result[0].text, scraper.make_link('target_bot', -100123, [31, 32]))
-                self.assertEqual(post.text, 'https://t.me/source_bot?start=abc')
-                choose.assert_not_awaited()
-                control.send_message.assert_not_awaited()
-                control.send_photo.assert_not_awaited()
+        control = NS(send_message=AsyncMock(), send_photo=AsyncMock())
+        with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=candidates)), \
+             patch.object(scraper, '_store', new=AsyncMock()) as store:
+            with self.assertRaisesRegex(CopyError, 'did not link every file'):
+                await scraper.convert_links(source, control, 7, [post], 'target_bot', -100123)
+        store.assert_not_awaited()
+        control.send_message.assert_not_awaited()
+        control.send_photo.assert_not_awaited()
 
     async def test_many_correlated_files_are_automatically_selected(self):
         source = target_client()
@@ -146,13 +139,13 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None)
         with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=candidates)), \
              patch.object(scraper, '_store', new=AsyncMock()) as store:
-            with self.assertRaisesRegex(CopyError, 'Queue paused to prevent mixing'):
+            with self.assertRaisesRegex(CopyError, 'did not link every file'):
                 await scraper.convert_links(source, NS(), 7, [post], 'target_bot', -100123, on_ambiguous='error')
         store.assert_not_awaited()
 
     async def test_copy_automatically_stores_all_source_files_and_rewrites(self):
         source = target_client()
-        candidates = [item(11), item(12)]
+        candidates = [item(11, reply=10), item(12, reply=10)]
         stored = [item(31, peer=-100123), item(32, peer=-100123)]
         async def get_messages(peer, ids, **kwargs):
             available = stored if peer == -100123 else candidates
@@ -196,7 +189,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_files_arriving_during_upload_are_added_before_link_creation(self):
         source = target_client()
-        first, later = item(11), item(12)
+        first, later = item(11, reply=10), item(12, reply=10)
         post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None)
         with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(side_effect=[[first], [first, later]])), \
              patch.object(scraper, '_candidates', new=AsyncMock(side_effect=[[first, later], [first, later]])), \
@@ -206,10 +199,28 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call.args[2] for call in store.await_args_list], [[first], [later]])
         self.assertEqual(result[0].text, scraper.make_link('target_bot', -100123, [31, 32]))
 
+    async def test_unlinked_media_arriving_during_upload_blocks_publication(self):
+        source = target_client()
+        first = item(11, reply=10)
+        post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None, media_group_id=None)
+        sender = NS(send_message=AsyncMock())
+
+        async def transform(messages):
+            return await scraper.convert_links(source, NS(), 7, messages, 'target_bot', -100123)
+
+        with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=[first])), \
+             patch.object(scraper, '_candidates', new=AsyncMock(return_value=[first, item(12)])), \
+             patch.object(scraper, '_confirm_messages', new=AsyncMock(return_value=[first])), \
+             patch.object(scraper, '_store', new=AsyncMock(return_value=[31])) as store:
+            with self.assertRaisesRegex(CopyError, 'did not link every file'):
+                await copy_post(source, sender, post, -100999, transform=transform)
+        store.assert_awaited_once()
+        sender.send_message.assert_not_awaited()
+
     async def test_changed_source_after_upload_does_not_publish(self):
         source = target_client()
-        candidate = item(11)
-        changed = item(11, file_id='changed')
+        candidate = item(11, reply=10)
+        changed = item(11, reply=10, file_id='changed')
         post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None, media_group_id=None)
         sender = NS(send_message=AsyncMock())
         async def transform(messages):
@@ -224,7 +235,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_late_file_disappearing_before_retry_does_not_publish(self):
         source = target_client()
-        first, later = item(11), item(12)
+        first, later = item(11, reply=10), item(12, reply=10)
         post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None, media_group_id=None)
         sender = NS(send_message=AsyncMock())
         async def transform(messages):

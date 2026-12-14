@@ -21,7 +21,13 @@ Source bot ka join, verification aur premium aap khud apne `/login` account par 
 
 <!-- coderabbit-ai-generated-section:v1:d5902a6493e900e1490b0580615c88d5ad7e31611ecce705cfd05386a0e2ff4d -->
 
-Bot source bot se aayi media files automatic select karta hai. Nayi files rukne ke baad 12 seconds wait karta hai aur upload ke dauran aayi files bhi dobara check karta hai. Jin replies mein request ID nahi hoti, unmein doosri request ki late file mix ho sakti hai; final check ke baad aane wali file chhoot bhi sakti hai.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:2bbb2d7d348ee593efc76ad7d5bd5aa057d8f799f8b525230dd7ae5f2e7b22ab -->
+
+Bot file tabhi automatic select karta hai jab source bot use current request ka reply banakar bheje. Bina match wali file par post publish nahi hoti. Bot late replies ke liye wait karta hai aur upload ke baad source dobara check karta hai.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
