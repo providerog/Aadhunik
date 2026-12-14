@@ -36,7 +36,7 @@ class OwnerQueue:
     success: int = 0
     skipped: int = 0
     current: object = None
-    albums: set = field(default_factory=set)
+    albums: dict = field(default_factory=dict)
     task: object = None
 
 
@@ -92,11 +92,12 @@ async def _process(state, item):
     group = getattr(post, 'media_group_id', None)
     group_key = (getattr(getattr(post, 'chat', None), 'id', chat), group) if group else None
     if group_key and group_key in state.albums:
-        return 'Copied.'
+        return state.albums[group_key]
     result = await batch.process_msg(state.sender, state.source, post, str(state.owner), kind,
-                                     state.owner, chat, post_source=post_source, on_ambiguous='error')
-    if result == 'Copied.' and group_key:
-        state.albums.add(group_key)
+                                     state.owner, chat, post_source=post_source, on_ambiguous='error',
+                                     queue_format=True)
+    if result in ('Copied.', 'Skipped.') and group_key:
+        state.albums[group_key] = result
     return result
 
 
@@ -138,6 +139,11 @@ async def _worker(state):
                 state.success += 1
                 if state.success == 1 or state.success % 10 == 0:
                     await _notify(state.owner, f'Queue: {state.success} processed; {len(state.pending)} waiting.')
+            elif result == 'Skipped.':
+                state.pending.popleft()
+                state.skipped += 1
+                if state.skipped == 1 or state.skipped % 10 == 0:
+                    await _notify(state.owner, f'Queue: {state.skipped} skipped (no bot link); {len(state.pending)} waiting.')
             else:
                 state.paused = True
                 await _notify(state.owner, f'Queue paused: {result}\n'

@@ -21,6 +21,12 @@ Bot sirf us request se clearly linked replies automatic select karta hai. Automa
 
 <!-- /coderabbit-ai-generated:v1 --> Baaki candidates ke liye owner ko preview ya filename, size aur message number dikhte hain. Sahi files select karke **Confirm** dabayein; late files ke liye **Refresh** use karein. Zaroorat ho to original source-bot chat mein files check karein. `/stop` ya **Cancel** se selection rukti hai. Batch selection ke dauran wait karegi. Ek request mein maximum 30 candidates dikhaye jaate hain.
 
-Post ka original media, caption aur supported formatting rakha jata hai; sirf recognised bot deep links badalte hain. File-sharing bot apne retrieval settings ke mutabik files dikha sakta hai aur Corning files ko album ki jagah alag messages mein bhej sakta hai. Agar stored file IDs ke beech koi aur DB message aa jaye, link nahi banega. Upload ya post fail hone par kuch uploaded files DB channel mein reh sakti hain.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:09f8193037ae52f8fa24d30e3e205d9125d78c3a50ce2336a04e10a71949d4a8 -->
+
+/single aur /batch mein original media, caption aur supported formatting rakhi jati hai; recognised bot deep links badalte hain. /queue mein media rakha jata hai, caption sirf pehle bot link ke quote mein badalta hai aur bina bot link wali post skip hoti hai.
+
+<!-- /coderabbit-ai-generated:v1 --> File-sharing bot apne retrieval settings ke mutabik files dikha sakta hai aur Corning files ko album ki jagah alag messages mein bhej sakta hai. Agar stored file IDs ke beech koi aur DB message aa jaye, link nahi banega. Upload ya post fail hone par kuch uploaded files DB channel mein reh sakti hain.
 
 Ye integration Telegram credentials ke bina local tests se verify ki gayi hai; pehle apne test channels aur bots par check karein.

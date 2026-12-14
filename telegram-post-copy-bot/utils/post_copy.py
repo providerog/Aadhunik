@@ -13,6 +13,10 @@ class CopyError(Exception):
     """The post cannot be copied faithfully."""
 
 
+class SkipPost(Exception):
+    """The post is intentionally excluded from this copy operation."""
+
+
 MEDIA_TYPES = ("photo", "video", "document", "audio", "voice", "video_note", "sticker", "animation")
 ALBUM_TYPES = {
     "photo": InputMediaPhoto,
@@ -166,12 +170,17 @@ async def _download(source, message, kind, directory):
     return path, thumb
 
 
-async def copy_post(source, sender, message, destination, topic=None, large_sender=None, transform=None, cancelled=None):
+async def copy_post(source, sender, message, destination, topic=None, large_sender=None, transform=None, cancelled=None, preprocess=None):
     """Copy a post or its complete album, with an optional link transform."""
     if getattr(message, "media_group_id", None):
         messages = await _get_album(source, message)
     else:
         messages = [message]
+    if preprocess:
+        original_ids = [item.id for item in messages]
+        messages = preprocess(messages)
+        if [item.id for item in messages] != original_ids:
+            raise CopyError("The prepared post is incomplete or out of order.")
     kinds = [check_message(item) for item in messages]
     if len(messages) > 1 and any(kind not in ALBUM_TYPES for kind in kinds):
         raise CopyError("This album contains an unsupported media type.")

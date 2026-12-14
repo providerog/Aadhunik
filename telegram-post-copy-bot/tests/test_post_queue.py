@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, patch
 
 from utils import maintenance
 from utils.post_copy import CopyError
+from test_batch_integration import load_batch
+from test_post_copy import Source, message as source_message
 
 
 def load_queue():
@@ -76,6 +78,7 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
                 entered.set()
                 await release.wait()
             self.assertEqual(kwargs['on_ambiguous'], 'error')
+            self.assertTrue(kwargs['queue_format'])
             return 'Copied.'
         self.batch.get_msg.side_effect = fetch
         self.batch.process_msg.side_effect = process
@@ -155,6 +158,58 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.plugin._process(state, item), 'Copied.')
         self.batch.process_msg.assert_awaited_once()
         self.assertIs(self.batch.process_msg.await_args.kwargs['post_source'], state.source)
+
+    async def test_skipped_album_is_not_reprocessed_or_counted_as_copied(self):
+        state = self.plugin.OwnerQueue(7, NS(), NS(), closed=True)
+        self.plugin.queues[7] = state
+        maintenance.begin_work(('copy', 7))
+        state.pending.extend([self.plugin.QueueItem('link', ('example', 10, 'public')),
+                              self.plugin.QueueItem('link', ('example', 11, 'public'))])
+        async def fetch(sender, source, chat, post_id, kind):
+            return NS(id=post_id, chat=NS(id=chat), media_group_id='album')
+        self.batch.get_msg.side_effect = fetch
+        self.batch.process_msg.return_value = 'Skipped.'
+        await self.plugin._worker(state)
+        self.assertEqual(state.skipped, 2)
+        self.assertEqual(state.success, 0)
+        self.batch.process_msg.assert_awaited_once()
+        self.assertIn('skipped: 2', self.app.send_message.await_args.args[1])
+
+    async def test_skipped_post_does_not_pause_next_post(self):
+        state = self.plugin.OwnerQueue(7, NS(), NS(), closed=True)
+        self.plugin.queues[7] = state
+        maintenance.begin_work(('copy', 7))
+        state.pending.extend([self.plugin.QueueItem('link', ('example', 1, 'public')),
+                              self.plugin.QueueItem('link', ('example', 2, 'public'))])
+        async def fetch(sender, source, chat, post_id, kind):
+            return NS(id=post_id, chat=NS(id=chat), media_group_id=None)
+        self.batch.get_msg.side_effect = fetch
+        self.batch.process_msg.side_effect = ['Skipped.', 'Copied.']
+        await self.plugin._worker(state)
+        self.assertEqual((state.success, state.skipped), (1, 1))
+        self.assertFalse(state.paused)
+
+    async def test_worker_skips_then_publishes_quoted_link_end_to_end(self):
+        actual = load_batch()
+        self.plugin.batch = actual
+        uid = 7
+        target = 'https://t.me/target_bot?start=abc'
+        skipped, copied = source_message(1), source_message(2)
+        skipped.text, copied.text = 'no link here', 'extra text ' + target
+        async def get_setting(owner, key, default=None):
+            return '-100123' if key == 'chat_id' else {'active':'target_bot', 'bots':{'target_bot':-100777}}
+        actual.get_user_data_key = AsyncMock(side_effect=get_setting)
+        actual.get_msg = AsyncMock(side_effect=[skipped, copied])
+        sender = NS(send_message=AsyncMock())
+        state = self.plugin.OwnerQueue(uid, Source(), sender, closed=True)
+        self.plugin.queues[uid] = state
+        maintenance.begin_work(('copy', uid))
+        state.pending.extend([self.plugin.QueueItem('link', ('example', 1, 'public')),
+                              self.plugin.QueueItem('link', ('example', 2, 'public'))])
+        await self.plugin._worker(state)
+        self.assertEqual((state.success, state.skipped), (1, 1))
+        sender.send_message.assert_awaited_once()
+        self.assertEqual(sender.send_message.await_args.args[1], 'Here is your link🖇️:\n\n' + target)
 
     async def test_received_post_uses_control_bot_and_hidden_albums_fail(self):
         state = self.plugin.OwnerQueue(7, NS(), NS())
