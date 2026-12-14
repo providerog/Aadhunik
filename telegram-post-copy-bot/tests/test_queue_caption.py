@@ -173,6 +173,8 @@ class QueueCaptionTests(unittest.IsolatedAsyncioTestCase):
         self.settings()
         first, second = message(10, photo=media()), message(11, photo=media())
         first.media_group_id = second.media_group_id = 'album'
+        first.invert_media = second.invert_media = True
+        first.has_media_spoiler = True
         first.caption = 'extra information'
         second.caption = self.target + '\nother footer'
         first.reply_markup = NS()
@@ -182,10 +184,29 @@ class QueueCaptionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, 'Copied.')
         album = sender.send_media_group.await_args.args[1]
         self.assertEqual(len(album), 2)
-        self.assert_quote(album[0].caption, album[0].caption_entities, self.target)
-        self.assertFalse(album[1].caption)
+        self.assertFalse(album[0].caption)
+        self.assert_quote(album[1].caption, album[1].caption_entities, self.target)
+        self.assertTrue(album[0].has_spoiler)
+        self.assertTrue(sender.send_media_group.await_args.kwargs['invert_media'])
         self.assertEqual(first.caption, 'extra information')
         self.assertEqual(second.caption, self.target + '\nother footer')
+
+    async def test_converted_link_remains_on_its_original_album_item(self):
+        self.settings()
+        first, second = message(10, photo=media()), message(11, photo=media())
+        first.media_group_id = second.media_group_id = 'album'
+        first.caption, second.caption = 'extra text', self.other + '\nfooter'
+        sender, source = NS(send_media_group=AsyncMock()), Source([second, first])
+        async def convert(source, control, owner, messages, username, channel, **kwargs):
+            self.assertEqual(bot_links(messages[0]), [])
+            self.assertEqual(bot_links(messages[1]), [self.other])
+            return [rewrite_message(item, {self.other: self.target}) for item in messages]
+        self.batch.convert_links = AsyncMock(side_effect=convert)
+        result = await self.batch.process_msg(sender, source, second, '3', 'private', 3, -10055)
+        self.assertEqual(result, 'Copied.')
+        album = sender.send_media_group.await_args.args[1]
+        self.assertFalse(album[0].caption)
+        self.assert_quote(album[1].caption, album[1].caption_entities, self.target)
 
     async def test_album_first_link_follows_source_media_order(self):
         self.settings()
