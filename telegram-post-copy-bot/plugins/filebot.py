@@ -15,7 +15,8 @@ SETTING = "file_sharing_bots"
 USERNAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{1,28}bot\Z", re.IGNORECASE)
 USAGE = (
     "Use /filebot add @username -100DB_CHANNEL_ID, /filebot use @username, "
-    "/filebot remove @username, /filebot list, or /filebot off."
+    "/filebot remove @username, /filebot list, or /filebot off. "
+    "Set the separate post destination in /settings → Set Chat ID."
 )
 
 
@@ -40,9 +41,20 @@ async def filebot_command(_, message):
     if action not in ("add", "use", "remove", "list", "off") or len(args) != expected:
         await message.reply_text(USAGE)
         return
-    if action != "list" and maintenance.is_working(("copy", user_id)):
+    # Serialize settings changes with copies and other changes in this process.
+    # Checking is_working() alone leaves a race across the database awaits below.
+    work_key = ("copy", user_id)
+    if action != "list" and not maintenance.begin_work(work_key):
         await message.reply_text("Finish or /stop the current copy before changing the file-sharing bot.")
         return
+    try:
+        await _apply_command(message, user_id, args, action)
+    finally:
+        if action != "list":
+            maintenance.end_work(work_key)
+
+
+async def _apply_command(message, user_id, args, action):
     username = None
     if len(args) > 1:
         try:
@@ -72,7 +84,12 @@ async def filebot_command(_, message):
             return
         lines = [f"@{bot}: {channel or 'DB channel missing'}" + (" (selected)" if bot == active else "")
                  for bot, channel in bots.items()]
-        await message.reply_text("Saved file-sharing bots:\n" + "\n".join(lines), parse_mode=enums.ParseMode.DISABLED)
+        destination = await get_user_data_key(user_id, "chat_id", None)
+        await message.reply_text(
+            "Saved file-sharing bots (media DB):\n" + "\n".join(lines) +
+            f"\nPost destination: {destination or 'current chat (set in /settings)'}",
+            parse_mode=enums.ParseMode.DISABLED,
+        )
         return
     if action == "add":
         bots = {**bots, username: channel_id}

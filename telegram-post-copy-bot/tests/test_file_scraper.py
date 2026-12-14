@@ -116,8 +116,9 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
     async def test_copy_waits_for_selection_then_stores_and_rewrites(self):
         source = target_client()
         candidates = [item(11), item(12)]
-        source.get_messages = AsyncMock(return_value=[candidates[1]])
-        source.send_photo = AsyncMock(return_value=NS(id=31))
+        stored = item(31, peer=-100123)
+        source.get_messages = AsyncMock(side_effect=lambda peer, ids, **kw: [stored] if peer == -100123 else [candidates[1]])
+        source.send_photo = AsyncMock(return_value=stored)
         async def download(message, file_name):
             with open(file_name, 'wb') as file:
                 file.write(b'synthetic')
@@ -201,6 +202,88 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper, '_download', new=download):
             with self.assertRaisesRegex(CopyError, 'Target DB upload failed'):
                 await scraper._store(source, -100123, [item(11)])
+
+    async def test_store_rechecks_each_file_in_its_assigned_channel(self):
+        async def download(*args):
+            return '/tmp/synthetic-file', None
+
+        for channel in (-100123, -100456):
+            with self.subTest(channel=channel):
+                stored = item(31, peer=channel, file_id=f'db-{channel}')
+                source = NS(send_photo=AsyncMock(return_value=stored),
+                            get_messages=AsyncMock(return_value=[stored]))
+                with patch.object(scraper, '_download', new=download):
+                    self.assertEqual(await scraper._store(source, channel, [item(11)]), [31])
+                source.send_photo.assert_awaited_once()
+                self.assertEqual(source.send_photo.await_args.args[0], channel)
+                source.get_messages.assert_awaited_once_with(channel, [31], replies=0)
+
+    async def test_store_rejects_wrong_channel_missing_or_changed_files(self):
+        async def download(*args):
+            return '/tmp/synthetic-file', None
+
+        stored = item(31, peer=-100123, file_id='expected')
+        cases = [([], 'File not found'),
+                 ([item(31, peer=-100456, file_id='expected')], 'File not found'),
+                 ([item(31, peer=-100123, file_id='other')], 'File not found')]
+        with patch.object(scraper, '_download', new=download):
+            for result, error in cases:
+                with self.subTest(result=result):
+                    source = NS(send_photo=AsyncMock(return_value=stored), get_messages=AsyncMock(return_value=result))
+                    with self.assertRaisesRegex(CopyError, error):
+                        await scraper._store(source, -100123, [item(11)])
+            source = NS(send_photo=AsyncMock(return_value=item(31, peer=-100456)), get_messages=AsyncMock())
+            with self.assertRaisesRegex(CopyError, 'did not confirm'):
+                await scraper._store(source, -100123, [item(11)])
+            source.get_messages.assert_not_awaited()
+            source = NS(send_photo=AsyncMock(return_value=stored),
+                        get_messages=AsyncMock(side_effect=ChatWriteForbidden()))
+            with self.assertRaisesRegex(CopyError, 'Cannot verify files.*Some uploaded files'):
+                await scraper._store(source, -100123, [item(11)])
+
+    async def test_two_target_bots_store_and_link_only_their_own_channel(self):
+        channels = {'first_bot': -100123, 'second_bot': -100456}
+        target_ids = {'first_bot': 200, 'second_bot': 201}
+        saved = {}
+        candidates = [item(11, reply=10)]
+        account = NS(id=7, is_bot=False)
+        admin = NS(status=enums.ChatMemberStatus.ADMINISTRATOR, privileges=NS(can_post_messages=True))
+
+        async def get_chat(name):
+            if name in channels:
+                return NS(id=target_ids[name], type=enums.ChatType.BOT)
+            if name in channels.values():
+                return NS(id=name, type=enums.ChatType.CHANNEL)
+            return NS(id=100, type=enums.ChatType.BOT)
+
+        async def upload(channel, path, **kwargs):
+            result = item(31, peer=channel, file_id=f'only-{channel}')
+            saved[(channel, result.id)] = result
+            return result
+
+        async def get_messages(peer, ids, **kwargs):
+            if peer == 100:
+                return candidates
+            return [saved[(peer, mid)] for mid in ids if (peer, mid) in saved]
+
+        async def download(*args):
+            return '/tmp/synthetic-file', None
+
+        source = NS(get_me=AsyncMock(return_value=account), get_chat=AsyncMock(side_effect=get_chat),
+                    get_chat_member=AsyncMock(return_value=admin), send_message=AsyncMock(return_value=NS(id=10)),
+                    send_photo=AsyncMock(side_effect=upload), get_messages=AsyncMock(side_effect=get_messages))
+        post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None)
+        with patch.object(scraper, '_download', new=download), \
+             patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=candidates)):
+            first, second = await asyncio.gather(*(
+                scraper.convert_links(source, NS(), 7, [post], username, channel)
+                for username, channel in channels.items()
+            ))
+        self.assertEqual(first[0].text, scraper.make_link('first_bot', -100123, [31]))
+        self.assertEqual(second[0].text, scraper.make_link('second_bot', -100456, [31]))
+        self.assertNotEqual(scraper._fingerprint(saved[(-100123, 31)]),
+                            scraper._fingerprint(saved[(-100456, 31)]))
+        self.assertEqual({call.args[0] for call in source.send_photo.await_args_list}, set(channels.values()))
 
     async def test_cancellation_after_download_prevents_upload(self):
         source = NS(send_photo=AsyncMock())

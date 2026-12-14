@@ -6,9 +6,10 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock, patch
 
-from pyrogram import filters
+from pyrogram import enums, filters
+from test_file_scraper import item as file_item
 from test_post_copy import Source, message, media
-from utils import maintenance
+from utils import file_scraper, maintenance
 
 
 def load_batch():
@@ -78,6 +79,46 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('prevent mixing', result)
         self.assertEqual(self.batch.convert_links.await_args.kwargs['on_ambiguous'], 'error')
         sender.send_message.assert_not_awaited()
+
+    async def test_queue_routes_scraped_files_and_final_posts_to_separate_channels(self):
+        media_db, post_channel = -100111, -100222
+        candidate = file_item(11, reply=10)
+        stored = file_item(31, peer=media_db, file_id='stored-media')
+        account = NS(id=7, is_bot=False)
+        admin = NS(status=enums.ChatMemberStatus.ADMINISTRATOR, privileges=NS(can_post_messages=True))
+
+        async def get_chat(name):
+            if name == 'target_bot':
+                return NS(id=200, type=enums.ChatType.BOT)
+            if name == media_db:
+                return NS(id=media_db, type=enums.ChatType.CHANNEL)
+            return NS(id=100, type=enums.ChatType.BOT)
+
+        async def get_messages(peer, ids, **kwargs):
+            return [candidate] if peer == 100 else [stored] if peer == media_db else []
+
+        source = NS(get_me=AsyncMock(return_value=account), get_chat=AsyncMock(side_effect=get_chat),
+                    get_chat_member=AsyncMock(return_value=admin), send_message=AsyncMock(return_value=NS(id=10)),
+                    send_photo=AsyncMock(return_value=stored), get_messages=AsyncMock(side_effect=get_messages))
+        sender = NS(send_photo=AsyncMock())
+        post = message(photo=media())
+        post.caption = 'https://t.me/source_bot?start=abc'
+        async def get_setting(uid, key, default=None):
+            return str(post_channel) if key == 'chat_id' else {'active': 'target_bot', 'bots': {'target_bot': media_db}}
+        async def download(*args):
+            return '/tmp/synthetic-file', None
+        self.batch.get_user_data_key = AsyncMock(side_effect=get_setting)
+        with patch.object(file_scraper, '_download', new=download), \
+             patch.object(file_scraper, '_wait_for_candidates', new=AsyncMock(return_value=[candidate])):
+            result = await self.batch.process_msg(sender, source, post, '3', 'private', 3, -10055,
+                                                  post_source=Source(), on_ambiguous='error', queue_format=True)
+        self.assertEqual(result, 'Copied.')
+        source.send_photo.assert_awaited_once()
+        self.assertEqual(source.send_photo.await_args.args[0], media_db)
+        source.get_messages.assert_any_await(media_db, [31], replies=0)
+        sender.send_photo.assert_awaited_once()
+        self.assertEqual(sender.send_photo.await_args.args[0], post_channel)
+        self.assertIn(file_scraper.make_link('target_bot', media_db, [31]), sender.send_photo.await_args.kwargs['caption'])
 
     async def test_queued_received_media_uses_control_bot_to_download(self):
         async def get_setting(uid, key, default=None):

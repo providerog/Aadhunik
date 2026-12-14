@@ -7,6 +7,7 @@ providerog/Corning, commit 8f110dc0bf4eb897e1faf7505bd6414f4a909a82.
 import asyncio
 import base64
 from copy import copy
+import logging
 import tempfile
 
 from pyrogram import enums
@@ -18,6 +19,7 @@ from utils.post_copy import CopyError, _caption, _download, _metadata, check_mes
 
 
 _locks = {}
+logger = logging.getLogger(__name__)
 
 
 async def _validate_target(source, username, channel_id):
@@ -142,7 +144,8 @@ async def _store(source, channel_id, selected, cancelled=None):
         if kind in ("sticker", "video_note") and getattr(clean, "caption", None):
             raise CopyError("This media caption cannot be preserved.")
         prepared.append((clean, kind))
-    ids = []
+    stored = []
+    uploaded = False
     try:
         with tempfile.TemporaryDirectory(prefix="telegram-filebot-") as directory:
             for item, kind in prepared:
@@ -157,17 +160,30 @@ async def _store(source, channel_id, selected, cancelled=None):
                 if kind in ("photo", "video", "animation"):
                     kwargs["invert_media"] = getattr(item, "invert_media", None)
                 result = await getattr(source, "send_" + kind)(channel_id, path, **kwargs)
-                if not result or not getattr(result, "id", None):
+                uploaded = True
+                if (not result or not getattr(result, "id", None) or
+                        getattr(getattr(result, "chat", None), "id", None) != channel_id or
+                        not _fingerprint(result)[1] or media_type(result) != kind):
                     raise CopyError("The target DB channel did not confirm a stored file.")
-                ids.append(result.id)
+                stored.append(result)
             _check_cancel(cancelled)
+            try:
+                actual = await source.get_messages(channel_id, [message.id for message in stored], replies=0)
+            except RPCError as exc:
+                raise CopyError(f"Cannot verify files in the assigned DB channel ({type(exc).__name__}).") from exc
+            by_id = {item.id: item for item in actual if item and not getattr(item, "empty", False)}
+            for expected in stored:
+                current = by_id.get(expected.id)
+                if (not current or getattr(getattr(current, "chat", None), "id", None) != channel_id or
+                        _fingerprint(current) != _fingerprint(expected)):
+                    raise CopyError("File not found or changed in the assigned DB channel.")
     except CopyError as exc:
-        if ids:
+        if uploaded:
             raise CopyError(f"{exc} Some uploaded files may remain in the DB channel.") from exc
         raise
     except RPCError as exc:
         raise CopyError(f"Target DB upload failed ({type(exc).__name__}); already uploaded files may remain.") from exc
-    return ids
+    return [message.id for message in stored]
 
 
 async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None, on_ambiguous="select"):
@@ -177,7 +193,12 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
     links = [link for link in links if BOT_LINK.fullmatch(link).group(1).lower() != username.lower()]
     if not links:
         return messages
-    account = await _validate_target(source, username, channel_id)
+    logger.info("FileBot conversion started bot=@%s db_channel=%s", username, channel_id)
+    try:
+        account = await _validate_target(source, username, channel_id)
+    except CopyError:
+        logger.warning("FileBot target validation failed bot=@%s db_channel=%s", username, channel_id)
+        raise
     replacements = {}
     for link in links:
         _check_cancel(cancelled)
@@ -207,9 +228,12 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
                 selected = await _confirm_messages(source, source_bot.id, selected)
                 ids = await _store(source, channel_id, selected, cancelled)
                 replacements[link] = make_link(username, channel_id, ids)
-        except CopyError:
+                logger.info("FileBot files verified bot=@%s db_channel=%s message_ids=%s", username, channel_id, ids)
+        except CopyError as exc:
+            logger.warning("FileBot conversion failed bot=@%s db_channel=%s error=%s", username, channel_id, type(exc).__name__)
             raise
         except RPCError as exc:
+            logger.warning("FileBot request failed bot=@%s db_channel=%s error=%s", username, channel_id, type(exc).__name__)
             raise CopyError(f"Source bot request failed ({type(exc).__name__}). Check source access.") from exc
     _check_cancel(cancelled)
     return [rewrite_message(message, replacements) for message in messages]

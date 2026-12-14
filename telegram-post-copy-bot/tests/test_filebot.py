@@ -1,3 +1,4 @@
+import asyncio
 import importlib.util
 import sys
 import unittest
@@ -72,6 +73,15 @@ class FileBotTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(request.reply_text.await_count)
                 self.assertFalse(self.data)
 
+    async def test_list_distinguishes_media_database_and_post_destination(self):
+        self.data[(11, self.plugin.SETTING)] = {'bots': {'first_bot': -100123}, 'active': 'first_bot'}
+        self.data[(11, 'chat_id')] = '-100456/42'
+        request = message(11, 'list')
+        await self.plugin.filebot_command(None, request)
+        response = request.reply_text.await_args.args[0]
+        self.assertIn('@first_bot: -100123 (selected)', response)
+        self.assertIn('Post destination: -100456/42', response)
+
     async def test_configuration_cannot_change_during_copy(self):
         self.assertTrue(maintenance.begin_work(('copy', 11)))
         try:
@@ -81,6 +91,33 @@ class FileBotTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.data)
         finally:
             maintenance.end_work(('copy', 11))
+
+    async def test_simultaneous_configuration_changes_do_not_overwrite_each_other(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        original_save = self.plugin.save_user_data
+
+        async def slow_save(*args):
+            started.set()
+            await release.wait()
+            await original_save(*args)
+
+        self.plugin.save_user_data = slow_save
+        first = message(11, 'add', '@first_bot', '-100123')
+        second = message(11, 'add', '@second_bot', '-100456')
+        task = asyncio.create_task(self.plugin.filebot_command(None, first))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            await self.plugin.filebot_command(None, second)
+            self.assertIn('/stop', second.reply_text.await_args.args[0])
+            self.assertFalse(maintenance.begin_work(('copy', 11)))
+            release.set()
+            await task
+        finally:
+            release.set()
+            await task
+        await self.plugin.filebot_command(None, second)
+        self.assertEqual(self.data[(11, self.plugin.SETTING)]['bots'],
+                         {'first_bot': -100123, 'second_bot': -100456})
 
 
 if __name__ == '__main__':
