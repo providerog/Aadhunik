@@ -100,6 +100,40 @@ class FeatureSwitchTests(unittest.IsolatedAsyncioTestCase):
         await module.set(None,msg)
         self.assertIn('plan',[item.command for item in module.app.set_bot_commands.await_args.args[0]])
 
+    async def test_menu_includes_current_commands_and_help_explains_queue(self):
+        module = load_start()
+        message = NS(from_user=NS(id=3), reply=AsyncMock(), delete=AsyncMock())
+        await module.set(None, message)
+        commands = module.app.set_bot_commands.await_args.args[0]
+        names = [command.command for command in commands]
+        for name in ('single', 'batch', 'queue', 'filebot', 'settings', 'update', 'set', 'stop', 'help'):
+            self.assertIn(name, names)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue(all(3 <= len(command.description) <= 256 for command in commands))
+        await module.send_or_edit_help_page(None, message, 0)
+        help_text = message.reply.await_args.args[0]
+        for name in ('/queue done', '/queue status', '/queue retry', '/queue skip', '/filebot add',
+                     '/update', '/logout', '/rembot', '/status', '/cancel', '/help'):
+            self.assertIn(name, help_text)
+
+    async def test_menu_refresh_is_owner_only_and_reports_failure(self):
+        module = load_start()
+        stranger = NS(from_user=NS(id=4), reply=AsyncMock())
+        await module.set(None, stranger)
+        module.app.set_bot_commands.assert_not_awaited()
+        owner = NS(from_user=NS(id=3), reply=AsyncMock())
+        module.app.set_bot_commands.side_effect = RuntimeError('private detail')
+        await module.set(None, owner)
+        self.assertIn('/set', owner.reply.await_args.args[0])
+        self.assertNotIn('private detail', owner.reply.await_args.args[0])
+
+    async def test_premium_help_still_includes_current_queue_commands(self):
+        module = load_start(enabled_premium=True)
+        message = NS(reply=AsyncMock(), delete=AsyncMock())
+        await module.send_or_edit_help_page(None, message, 0)
+        self.assertIn('/queue done', message.reply.await_args.args[0])
+        self.assertIn('/add', message.reply.await_args.args[0])
+
     async def test_disabled_premium_does_not_block_copy_even_if_freemium_is_zero(self):
         module = load_batch()
         module.FREEMIUM_LIMIT = 0

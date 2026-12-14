@@ -24,30 +24,26 @@ async def subscribe(app, message):
             await message.reply_text(f"Something Went Wrong. Contact admins... with following message {ggn}")
             return 1 
      
-@app.on_message(filters.command("set"))
-async def set(_, message):
-    if message.from_user.id not in OWNER_ID:
-        await message.reply("You are not authorized to use this command.")
-        return
-     
+def command_menu():
     commands = [
-        BotCommand("start", "🚀 Start the bot"),
-        BotCommand("batch", "🫠 Extract in bulk"),
-        BotCommand("queue", "Queue posts one by one"),
-        BotCommand("single", "Copy a post"),
-        BotCommand("update", "Update and restart the bot"),
-        BotCommand("status", "Check account status"),
-        BotCommand("login", "🔑 Get into the bot"),
-        BotCommand("setbot", "🧸 Add your bot for handling files"),
-        BotCommand("filebot", "Manage file-sharing bots"),
-        BotCommand("logout", "🚪 Get out of the bot"),
-        BotCommand("adl", "👻 Download audio from 30+ sites"),
-        BotCommand("dl", "💀 Download videos from 30+ sites"),
-        BotCommand("rembot", "🤨 Remove your custom bot"),
-        BotCommand("settings", "⚙️ Personalize things"),
-        BotCommand("help", "❓ If you're a noob, still!"),
-        BotCommand("cancel", "🚫 Cancel login/batch/settings process"),
-        BotCommand("stop", "🚫 Cancel batch process")
+        BotCommand("start", "Bot start karein"),
+        BotCommand("single", "Ek post copy karein"),
+        BotCommand("batch", "Do links ke beech posts copy karein"),
+        BotCommand("queue", "Kai posts queue mein add karein"),
+        BotCommand("filebot", "File-sharing bots manage karein"),
+        BotCommand("settings", "Destination aur settings badlein"),
+        BotCommand("login", "Telegram account login karein"),
+        BotCommand("logout", "Telegram account logout karein"),
+        BotCommand("setbot", "Sending bot set karein"),
+        BotCommand("rembot", "Sending bot remove karein"),
+        BotCommand("status", "Account status dekhein"),
+        BotCommand("update", "Bot update aur restart karein"),
+        BotCommand("set", "Command menu refresh karein"),
+        BotCommand("help", "Commands ka istemal dekhein"),
+        BotCommand("cancel", "Current request cancel karein"),
+        BotCommand("stop", "Current copy ya queue rokein"),
+        BotCommand("adl", "Audio download karein"),
+        BotCommand("dl", "Video download karein"),
     ]
     if ENABLE_PREMIUM:
         commands.extend([
@@ -57,13 +53,40 @@ async def set(_, message):
             BotCommand("rem", "Remove premium"),
             BotCommand("plan", "Check premium plans"),
         ])
-    await app.set_bot_commands(commands)
- 
-    await message.reply("✅ Commands configured successfully!")
- 
- 
- 
- 
+    return commands
+
+
+async def refresh_command_menu():
+    await app.set_bot_commands(command_menu())
+
+
+@app.on_message(filters.command("set"))
+async def set(_, message):
+    if message.from_user.id not in OWNER_ID:
+        await message.reply("You are not authorized to use this command.")
+        return
+    try:
+        await refresh_command_menu()
+    except Exception:
+        await message.reply("Command menu update nahi hua. /set dobara try karein.")
+        return
+    await message.reply("Command menu update ho gaya.")
+
+
+COMMON_HELP = (
+    "**Bot commands**\n"
+    "/single - Ek post ka link bhejkar copy karein.\n"
+    "/batch - Pehla aur aakhri post link bhejein.\n"
+    "/queue - Post links ya forwarded posts bhejein; sabke Added confirmations ke baad /queue done bhejein.\n"
+    "/queue status - Progress dekhein; /queue retry ya /queue skip se paused queue chalayein.\n"
+    "/filebot add @username -100DB_CHANNEL_ID - File bot add karein; /filebot se baaki options dekhein.\n"
+    "/login - Source account login; /setbot - Sending bot set; /settings - Destination set.\n"
+    "/logout - Account logout; /rembot - Sending bot remove; /status - Account status.\n"
+    "/update - Bot update; /set - Command menu refresh; /stop aur /cancel - Current kaam rokein.\n"
+    "/help - Yeh commands dobara dekhein."
+)
+
+
 help_pages = [
     (
         "📝 **Bot Commands Overview (1/2)**:\n\n"
@@ -119,11 +142,7 @@ help_pages = [
 async def send_or_edit_help_page(_, message, page_number):
     if not ENABLE_PREMIUM:
         await message.delete()
-        await message.reply(
-            "Commands: /login, /logout, /setbot, /rembot, /single, /batch, /queue, "
-            "/filebot, /settings, /status, /update, /cancel, /stop and /help. "
-            "For /batch, send the start and end post links together."
-        )
+        await message.reply(COMMON_HELP)
         return
     if page_number < 0 or page_number >= len(help_pages):
         return
@@ -147,7 +166,7 @@ async def send_or_edit_help_page(_, message, page_number):
  
      
     await message.reply(
-        help_pages[page_number],
+        help_pages[page_number] + ("\n\n" + COMMON_HELP if page_number == 0 else ""),
         reply_markup=keyboard
     )
  

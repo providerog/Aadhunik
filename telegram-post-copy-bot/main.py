@@ -8,6 +8,8 @@ import importlib
 import os
 import sys
 
+MENU_REFRESH_TIMEOUT = 15
+
 async def load_and_run_plugins():
     await start_client()
     plugin_dir = "plugins"
@@ -18,6 +20,10 @@ async def load_and_run_plugins():
         if hasattr(module, f"run_{plugin}_plugin"):
             print(f"Running {plugin} plugin...")
             await getattr(module, f"run_{plugin}_plugin")()  
+    try:
+        await asyncio.wait_for(importlib.import_module("plugins.start").refresh_command_menu(), timeout=MENU_REFRESH_TIMEOUT)
+    except Exception as exc:
+        print(f"Command menu refresh failed ({type(exc).__name__}); send /set to retry.")
 
 async def main():
     await load_and_run_plugins()
