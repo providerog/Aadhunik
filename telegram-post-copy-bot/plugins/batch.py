@@ -149,7 +149,7 @@ async def get_uclient(uid):
         return None
 
 
-async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None, on_ambiguous="select", queue_format=True, skipped_ids=None):
+async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None, on_ambiguous="auto", queue_format=True, skipped_ids=None):
     try:
         cfg_chat = await get_user_data_key(uid, 'chat_id', None)
         destination, topic = parse_destination(cfg_chat, d)
@@ -166,10 +166,7 @@ async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None,
             async def transform(messages):
                 if invalid_channel:
                     raise CopyError('Set the selected file bot DB channel using /filebot add.')
-                if on_ambiguous == 'select':
-                    converted = await convert_links(u, X, uid, messages, active, channel, cancelled=cancelled)
-                else:
-                    converted = await convert_links(u, X, uid, messages, active, channel, cancelled=cancelled, on_ambiguous=on_ambiguous)
+                converted = await convert_links(u, X, uid, messages, active, channel, cancelled=cancelled, on_ambiguous=on_ambiguous)
                 return format_queue_post(converted, active) if queue_format else converted
             ids = await copy_post(post_source or u, c, m, destination, topic, large_sender=Y, transform=transform, cancelled=cancelled, **copy_options)
         elif on_ambiguous == 'error' or queue_format:

@@ -13,13 +13,16 @@ import tempfile
 from pyrogram import enums
 from pyrogram.errors import RPCError
 
-from utils.file_selection import MAX_CANDIDATES, choose_media
 from utils.link_rewrite import BOT_LINK, bot_links, rewrite_message
 from utils.post_copy import CopyError, _caption, _download, _metadata, check_message, media_type
 
 
 _locks = {}
 logger = logging.getLogger(__name__)
+MESSAGE_BATCH_SIZE = 200
+POLL_INTERVAL = 2
+QUIET_POLLS = 6
+MAX_POLLS = 60
 
 
 async def _validate_target(source, username, channel_id):
@@ -48,12 +51,12 @@ async def _validate_target(source, username, channel_id):
 
 async def _candidates(source, peer_id, start_id):
     found = []
-    count = 0
     try:
-        async for item in source.get_chat_history(peer_id, limit=101, min_id=start_id):
-            count += 1
-            if count > 100:
-                raise CopyError("Too many source-bot messages; check the conversation and retry.")
+        async for item in source.get_chat_history(peer_id, limit=0, min_id=start_id):
+            if (getattr(item, "id", 0) > start_id and
+                    getattr(getattr(item, "chat", None), "id", None) == peer_id and
+                    getattr(item, "outgoing", False)):
+                raise CopyError("Another message was sent to the source bot during this request. Retry after the conversation is quiet.")
             if (getattr(item, "id", 0) > start_id and
                     getattr(getattr(item, "chat", None), "id", None) == peer_id and
                     getattr(getattr(item, "from_user", None), "id", None) == peer_id and
@@ -61,11 +64,12 @@ async def _candidates(source, peer_id, start_id):
                 if getattr(item, "paid_media", None):
                     raise CopyError("Telegram paid media cannot currently be copied faithfully.")
                 if media_type(item):
+                    reply_to = getattr(item, "reply_to_message_id", None)
+                    if reply_to is not None and reply_to != start_id:
+                        raise CopyError("A source file is linked to another request. Retry after the conversation is quiet.")
                     found.append(item)
     except RPCError as exc:
         raise CopyError(f"Cannot read source bot replies ({type(exc).__name__}).") from exc
-    if len(found) > MAX_CANDIDATES:
-        raise CopyError("Too many candidate files; check the source bot and retry.")
     return sorted(found, key=lambda item: item.id)
 
 
@@ -77,20 +81,20 @@ def _check_cancel(cancelled):
 async def _wait_for_candidates(source, peer_id, start_id, cancelled=None):
     previous = None
     stable = 0
-    for _ in range(15):
-        await asyncio.sleep(2)
+    for _ in range(MAX_POLLS):
+        await asyncio.sleep(POLL_INTERVAL)
         _check_cancel(cancelled)
         items = await _candidates(source, peer_id, start_id)
         ids = tuple(item.id for item in items)
         if ids and ids == previous:
             stable += 1
-            if stable >= 3:
+            if stable >= QUIET_POLLS:
                 return items
         else:
             stable = 0
         previous = ids
     if previous:
-        return await _candidates(source, peer_id, start_id)
+        raise CopyError("Source files are still arriving. Retry after the source bot finishes sending them.")
     raise CopyError("No media received. Complete any join, verification or premium step in the source bot, then retry.")
 
 
@@ -102,7 +106,7 @@ def _fingerprint(item):
 
 async def _confirm_messages(source, peer_id, selected):
     try:
-        actual = await source.get_messages(peer_id, [item.id for item in selected], replies=0)
+        actual = await _fetch_messages(source, peer_id, [item.id for item in selected])
     except RPCError as exc:
         raise CopyError(f"Cannot recheck selected source files ({type(exc).__name__}).") from exc
     by_id = {item.id: item for item in actual if item and not getattr(item, "empty", False)}
@@ -115,6 +119,14 @@ async def _confirm_messages(source, peer_id, selected):
                 not fingerprint[1] or _fingerprint(current) != fingerprint):
             raise CopyError("A selected source file changed or disappeared. Retry and select again.")
         result.append(current)
+    return result
+
+
+async def _fetch_messages(source, peer_id, message_ids):
+    """Retrieve messages in Telegram's maximum-sized batches."""
+    result = []
+    for start in range(0, len(message_ids), MESSAGE_BATCH_SIZE):
+        result.extend(await source.get_messages(peer_id, message_ids[start:start + MESSAGE_BATCH_SIZE], replies=0))
     return result
 
 
@@ -168,7 +180,7 @@ async def _store(source, channel_id, selected, cancelled=None):
                 stored.append(result)
             _check_cancel(cancelled)
             try:
-                actual = await source.get_messages(channel_id, [message.id for message in stored], replies=0)
+                actual = await _fetch_messages(source, channel_id, [message.id for message in stored])
             except RPCError as exc:
                 raise CopyError(f"Cannot verify files in the assigned DB channel ({type(exc).__name__}).") from exc
             by_id = {item.id: item for item in actual if item and not getattr(item, "empty", False)}
@@ -186,8 +198,9 @@ async def _store(source, channel_id, selected, cancelled=None):
     return [message.id for message in stored]
 
 
-async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None, on_ambiguous="select"):
-    if on_ambiguous not in ("select", "error"):
+async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None, on_ambiguous="auto"):
+    # Existing callers may still pass "select"; it now follows automatic selection.
+    if on_ambiguous not in ("auto", "select", "error"):
         raise ValueError("Invalid ambiguous-response policy")
     links = list(dict.fromkeys(link for message in messages for link in bot_links(message)))
     links = [link for link in links if BOT_LINK.fullmatch(link).group(1).lower() != username.lower()]
@@ -212,21 +225,36 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
             async with lock:
                 _check_cancel(cancelled)
                 request = await source.send_message(source_bot.id, f"/start {payload}")
-                async def refresh():
-                    return await _candidates(source, source_bot.id, request.id)
                 candidates = await _wait_for_candidates(source, source_bot.id, request.id, cancelled)
-                # Only messages explicitly replying to this request are attributed automatically.
-                if all(getattr(item, "reply_to_message_id", None) == request.id for item in candidates):
-                    selected = candidates
-                elif on_ambiguous == "error":
-                    raise CopyError("Source bot did not identify which files belong to this request. "
-                                    "Queue paused to prevent mixing posts.")
-                else:
-                    selected = await choose_media(control, owner, source, candidates, refresh,
-                                                  context=f"Post {messages[0].id}; source bot @{source_username}.")
-                _check_cancel(cancelled)
-                selected = await _confirm_messages(source, source_bot.id, selected)
-                ids = await _store(source, channel_id, selected, cancelled)
+                selected, ids, observed = [], [], []
+                while True:
+                    if on_ambiguous == "error" and any(
+                            getattr(item, "reply_to_message_id", None) != request.id for item in candidates):
+                        raise CopyError("Source bot did not identify which files belong to this request. "
+                                        "Queue paused to prevent mixing posts.")
+                    _check_cancel(cancelled)
+                    checked = await _confirm_messages(source, source_bot.id, candidates)
+                    if (len(checked) < len(observed) or any(
+                            before.id != after.id or _fingerprint(before) != _fingerprint(after)
+                            for before, after in zip(observed, checked))):
+                        raise CopyError("Source files changed during upload; no link was created. Uploaded files may remain in the DB channel.")
+                    if not checked[len(selected):]:
+                        raise CopyError("A late source file disappeared; no link was created. Uploaded files may remain in the DB channel.")
+                    ids.extend(await _store(source, channel_id, checked[len(selected):], cancelled))
+                    selected = checked
+                    _check_cancel(cancelled)
+                    try:
+                        latest = await _candidates(source, source_bot.id, request.id)
+                    except CopyError as exc:
+                        raise CopyError(f"{exc} Uploaded files may remain in the DB channel.") from exc
+                    if (len(latest) < len(selected) or any(
+                            before.id != after.id or _fingerprint(before) != _fingerprint(after)
+                            for before, after in zip(selected, latest))):
+                        raise CopyError("Source files changed during upload; no link was created. Uploaded files may remain in the DB channel.")
+                    if len(latest) == len(selected):
+                        break
+                    observed = latest
+                    candidates = await _wait_for_candidates(source, source_bot.id, request.id, cancelled)
                 replacements[link] = make_link(username, channel_id, ids)
                 logger.info("FileBot files verified bot=@%s db_channel=%s message_ids=%s", username, channel_id, ids)
         except CopyError as exc:

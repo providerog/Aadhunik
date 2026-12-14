@@ -17,9 +17,21 @@ Source bot ka join, verification aur premium aap khud apne `/login` account par 
 
 <!-- coderabbit-ai-generated-section:v1:6a7bd8e43901ab56c0bf39a5dc60b5347d56260529bfeccce613214dee0f1fa5 -->
 
-Bot sirf us request se clearly linked replies automatic select karta hai. Automatic selection kuch seconds tak naye replies na aane par shuru hoti hai; uske baad bahut late aane wali files miss ho sakti hain.
+<!-- coderabbit-ai-generated:v1 -->
 
-<!-- /coderabbit-ai-generated:v1 --> Baaki candidates ke liye owner ko preview ya filename, size aur message number dikhte hain. Sahi files select karke **Confirm** dabayein; late files ke liye **Refresh** use karein. Zaroorat ho to original source-bot chat mein files check karein. `/stop` ya **Cancel** se selection rukti hai. Batch selection ke dauran wait karegi. Ek request mein maximum 30 candidates dikhaye jaate hain.
+<!-- coderabbit-ai-generated-section:v1:d5902a6493e900e1490b0580615c88d5ad7e31611ecce705cfd05386a0e2ff4d -->
+
+Bot source bot se aayi media files automatic select karta hai. Nayi files rukne ke baad 12 seconds wait karta hai aur upload ke dauran aayi files bhi dobara check karta hai. Jin replies mein request ID nahi hoti, unmein doosri request ki late file mix ho sakti hai; final check ke baad aane wali file chhoot bhi sakti hai.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 --> <!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:abc03aa9c67af4b55041206c9fdc797343cf09f434c2385ba47fd6f40dfb4a77 -->
+
+`/single`, `/batch` aur `/queue` mein file selection ke liye owner confirmation nahi chahiye. Agar source conversation mein doosri request ya pehle request se judi file mile, bot rukkar error batata hai. `/stop` se processing rokein.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

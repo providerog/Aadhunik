@@ -67,17 +67,17 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('/filebot add', result)
         sender.send_message.assert_not_awaited()
 
-    async def test_queue_uses_error_policy_and_never_publishes_ambiguous_file(self):
+    async def test_queue_uses_auto_policy_and_never_publishes_a_conflicting_response(self):
         async def get_setting(uid, key, default=None):
             return '-100123' if key == 'chat_id' else {'active':'target_bot','bots':{'target_bot':-100777}}
         self.batch.get_user_data_key = AsyncMock(side_effect=get_setting)
-        self.batch.convert_links = AsyncMock(side_effect=self.batch.CopyError('Queue paused to prevent mixing posts.'))
+        self.batch.convert_links = AsyncMock(side_effect=self.batch.CopyError('Conflicting source request.'))
         post = NS(id=1, text='https://t.me/source_bot?start=abc', entities=None, media_group_id=None)
         sender = NS(send_message=AsyncMock())
         result = await self.batch.process_msg(sender, NS(), post, '3', 'private', 3, -10055,
-                                              on_ambiguous='error')
-        self.assertIn('prevent mixing', result)
-        self.assertEqual(self.batch.convert_links.await_args.kwargs['on_ambiguous'], 'error')
+                                              on_ambiguous='auto')
+        self.assertIn('Conflicting source request', result)
+        self.assertEqual(self.batch.convert_links.await_args.kwargs['on_ambiguous'], 'auto')
         sender.send_message.assert_not_awaited()
 
     async def test_queue_routes_scraped_files_and_final_posts_to_separate_channels(self):
@@ -109,7 +109,8 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
             return '/tmp/synthetic-file', None
         self.batch.get_user_data_key = AsyncMock(side_effect=get_setting)
         with patch.object(file_scraper, '_download', new=download), \
-             patch.object(file_scraper, '_wait_for_candidates', new=AsyncMock(return_value=[candidate])):
+             patch.object(file_scraper, '_wait_for_candidates', new=AsyncMock(return_value=[candidate])), \
+             patch.object(file_scraper, '_candidates', new=AsyncMock(return_value=[candidate])):
             result = await self.batch.process_msg(sender, source, post, '3', 'private', 3, -10055,
                                                   post_source=Source(), on_ambiguous='error', queue_format=True)
         self.assertEqual(result, 'Copied.')
@@ -212,7 +213,7 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
             maintenance.end_update()
             maintenance.end_work(('copy',uid))
 
-    async def test_batch_pauses_during_link_selection_then_publishes(self):
+    async def test_batch_waits_for_automatic_conversion_before_publishing(self):
         batch = self.batch
         uid = 3
         sender = NS(send_message=AsyncMock())
@@ -231,7 +232,8 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         batch.remove_active_batch = AsyncMock()
         batch.should_cancel = Mock(return_value=False)
         entered, release = asyncio.Event(), asyncio.Event()
-        async def convert(source, control, owner, messages, username, channel, cancelled=None):
+        async def convert(source, control, owner, messages, username, channel, cancelled=None, on_ambiguous=None):
+            self.assertEqual(on_ambiguous, 'auto')
             entered.set()
             await release.wait()
             from utils.link_rewrite import rewrite_message

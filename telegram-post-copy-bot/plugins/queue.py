@@ -95,7 +95,7 @@ async def _process(state, item):
     if group_key and group_key in state.albums:
         return state.albums[group_key]
     result = await batch.process_msg(state.sender, state.source, post, str(state.owner), kind,
-                                     state.owner, chat, post_source=post_source, on_ambiguous='error',
+                                     state.owner, chat, post_source=post_source, on_ambiguous='auto',
                                      queue_format=True)
     if result in ('Copied.', 'Skipped.') and group_key:
         state.albums[group_key] = result

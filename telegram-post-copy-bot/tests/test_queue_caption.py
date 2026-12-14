@@ -105,15 +105,15 @@ class QueueCaptionTests(unittest.IsolatedAsyncioTestCase):
         self.assert_quote(args[1], kwargs['entities'], self.target)
         self.assertNotIn(self.other, args[1])
 
-    async def test_unattributed_source_still_pauses_without_publishing(self):
+    async def test_source_conflict_still_pauses_without_publishing(self):
         self.settings()
         post = message(photo=media())
         post.caption = self.other
         sender = NS(send_photo=AsyncMock())
-        self.batch.convert_links = AsyncMock(side_effect=CopyError('Queue paused to prevent mixing posts.'))
+        self.batch.convert_links = AsyncMock(side_effect=CopyError('Conflicting source request.'))
         result = await self.batch.process_msg(sender, Source(), post, '3', 'private', 3, -10055,
-                                              on_ambiguous='error', queue_format=True)
-        self.assertIn('prevent mixing', result)
+                                              on_ambiguous='auto', queue_format=True)
+        self.assertIn('Conflicting source request', result)
         sender.send_photo.assert_not_awaited()
 
     async def test_no_link_is_skipped_before_any_media_or_target_upload(self):

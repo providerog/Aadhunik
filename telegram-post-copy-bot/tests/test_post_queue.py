@@ -6,11 +6,12 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
-from pyrogram import raw
+from pyrogram import enums, raw
 from pyrogram.parser.html import HTML
-from utils import maintenance
+from utils import file_scraper, maintenance
 from utils.post_copy import CopyError
 from test_batch_integration import load_batch
+from test_file_scraper import item as file_item
 from test_post_copy import Source, message as source_message
 
 
@@ -80,7 +81,7 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
             if args[2].id == 1:
                 entered.set()
                 await release.wait()
-            self.assertEqual(kwargs['on_ambiguous'], 'error')
+            self.assertEqual(kwargs['on_ambiguous'], 'auto')
             self.assertTrue(kwargs['queue_format'])
             return 'Copied.'
         self.batch.get_msg.side_effect = fetch
@@ -213,6 +214,60 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((state.success, state.skipped), (1, 1))
         sender.send_message.assert_awaited_once()
         self.assertEqual(sender.send_message.await_args.args[1], 'Here is your link🖇️:\n\n' + target)
+
+    async def test_queue_automatically_processes_unlinked_files_one_post_at_a_time(self):
+        actual = load_batch()
+        self.plugin.batch = actual
+        events, saved = [], {}
+        candidates = {10: [file_item(11)], 20: [file_item(21)]}
+        admin = NS(status=enums.ChatMemberStatus.ADMINISTRATOR, privileges=NS(can_post_messages=True))
+        posts = {
+            1: NS(id=1, chat=NS(id='example'), media_group_id=None, text='https://t.me/source_bot?start=a', entities=None),
+            2: NS(id=2, chat=NS(id='example'), media_group_id=None, text='https://t.me/source_bot?start=b', entities=None),
+        }
+        async def get_setting(owner, key, default=None):
+            return '-100123' if key == 'chat_id' else {'active': 'target_bot', 'bots': {'target_bot': -100777}}
+        async def get_chat(value):
+            if value == 'target_bot':
+                return NS(id=200, type=enums.ChatType.BOT)
+            if value == -100777:
+                return NS(id=-100777, type=enums.ChatType.CHANNEL)
+            return NS(id=100, type=enums.ChatType.BOT)
+        async def send_request(peer, text):
+            events.append(text)
+            return NS(id=10 if text.endswith('a') else 20)
+        async def download(source, message, kind, directory):
+            events.append(f'download:{message.id}')
+            return '/tmp/synthetic-file', None
+        async def upload(channel, path, **kwargs):
+            mid = 31 + len(saved)
+            saved[mid] = file_item(mid, peer=channel)
+            return saved[mid]
+        async def get_messages(peer, ids, **kwargs):
+            available = [value for values in candidates.values() for value in values] if peer == 100 else list(saved.values())
+            return [value for value in available if value.id in ids]
+        async def send_post(destination, text, **kwargs):
+            events.append('post')
+        source = NS(get_me=AsyncMock(return_value=NS(id=7, is_bot=False)),
+                    get_chat=AsyncMock(side_effect=get_chat), get_chat_member=AsyncMock(return_value=admin),
+                    send_message=AsyncMock(side_effect=send_request), send_photo=AsyncMock(side_effect=upload),
+                    get_messages=AsyncMock(side_effect=get_messages))
+        sender = NS(send_message=AsyncMock(side_effect=send_post))
+        actual.get_user_data_key = AsyncMock(side_effect=get_setting)
+        actual.get_msg = AsyncMock(side_effect=lambda sender, source, chat, mid, kind: posts[mid])
+        state = self.plugin.OwnerQueue(7, source, sender, closed=True)
+        self.plugin.queues[7] = state
+        maintenance.begin_work(('copy', 7))
+        state.pending.extend([self.plugin.QueueItem('link', ('example', 1, 'public')),
+                              self.plugin.QueueItem('link', ('example', 2, 'public'))])
+        with patch.object(file_scraper, '_download', new=download), \
+             patch.object(file_scraper, '_wait_for_candidates', new=AsyncMock(side_effect=lambda s, p, i, c: candidates[i])), \
+             patch.object(file_scraper, '_candidates', new=AsyncMock(side_effect=lambda s, p, i: candidates[i])):
+            await self.plugin._worker(state)
+        self.assertEqual((state.success, state.skipped), (2, 0))
+        self.assertEqual(events, ['/start a', 'download:11', 'post', '/start b', 'download:21', 'post'])
+        self.assertIn(file_scraper.make_link('target_bot', -100777, [31]), sender.send_message.await_args_list[0].args[1])
+        self.assertIn(file_scraper.make_link('target_bot', -100777, [32]), sender.send_message.await_args_list[1].args[1])
 
     async def test_received_post_uses_control_bot_and_hidden_albums_fail(self):
         state = self.plugin.OwnerQueue(7, NS(), NS())
