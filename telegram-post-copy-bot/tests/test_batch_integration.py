@@ -128,6 +128,58 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
             maintenance.end_update()
             maintenance.end_work(('copy',uid))
 
+    async def test_batch_pauses_during_link_selection_then_publishes(self):
+        batch = self.batch
+        uid = 3
+        sender = NS(send_message=AsyncMock())
+        source = NS()
+        post = NS(id=7, text='hello', entities=None, media_group_id=None)
+        batch.Z[uid] = {'step':'count', 'cid':-10055, 'sid':7, 'lt':'private'}
+        batch.UB[uid] = sender
+        batch.get_ubot = AsyncMock(return_value=sender)
+        batch.get_uclient = AsyncMock(return_value=source)
+        batch.get_msg = AsyncMock(return_value=post)
+        async def get_setting(owner, key, default=None):
+            return {'active':'target_bot','bots':{'target_bot':-100123}} if key == 'file_sharing_bots' else '-100999'
+        batch.get_user_data_key = AsyncMock(side_effect=get_setting)
+        batch.add_active_batch = AsyncMock()
+        batch.update_batch_progress = AsyncMock()
+        batch.remove_active_batch = AsyncMock()
+        batch.should_cancel = Mock(return_value=False)
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def convert(source, control, owner, messages, username, channel, cancelled=None):
+            entered.set()
+            await release.wait()
+            return messages
+        batch.convert_links = AsyncMock(side_effect=convert)
+        status = NS(id=99, edit=AsyncMock())
+        message = NS(from_user=NS(id=uid), chat=NS(id=uid), text='1', reply_text=AsyncMock(return_value=status))
+        try:
+            with patch.object(batch.asyncio, 'sleep', new=AsyncMock()):
+                task = asyncio.create_task(batch.text_handler(None, message))
+                await asyncio.wait_for(entered.wait(), 1)
+                sender.send_message.assert_not_awaited()
+                self.assertFalse(maintenance.begin_update())
+                release.set()
+                await task
+            sender.send_message.assert_awaited_once()
+            self.assertIn('Success: 1/1', message.reply_text.await_args.args[0])
+        finally:
+            release.set()
+            maintenance.end_update()
+            maintenance.end_work(('copy',uid))
+
+    async def test_stop_marks_single_copy_cancelled(self):
+        batch = self.batch
+        self.assertTrue(maintenance.begin_work(('copy', 3)))
+        message = NS(from_user=NS(id=3), reply_text=AsyncMock())
+        try:
+            await batch.cancel_cmd(None, message)
+            self.assertTrue(maintenance.is_cancelled(('copy', 3)))
+            self.assertIn('Cancellation requested', message.reply_text.await_args.args[0])
+        finally:
+            maintenance.end_work(('copy', 3))
+
     async def test_batch_skips_already_copied_album_ids(self):
         batch = self.batch
         uid = 3

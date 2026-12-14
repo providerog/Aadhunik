@@ -1,4 +1,4 @@
-"""Copy accessible Telegram posts without rewriting their content."""
+"""Copy accessible Telegram posts and preserve supported content."""
 
 import os
 import tempfile
@@ -166,8 +166,8 @@ async def _download(source, message, kind, directory):
     return path, thumb
 
 
-async def copy_post(source, sender, message, destination, topic=None, large_sender=None):
-    """Copy a post or its complete album; return its source message IDs."""
+async def copy_post(source, sender, message, destination, topic=None, large_sender=None, transform=None, cancelled=None):
+    """Copy a post or its complete album, with an optional link transform."""
     if getattr(message, "media_group_id", None):
         messages = await _get_album(source, message)
     else:
@@ -182,6 +182,17 @@ async def copy_post(source, sender, message, destination, topic=None, large_send
                 for item, kind in zip(messages, kinds) if kind)
     if large and not large_sender:
         raise CopyError("A file exceeds 2 GiB; configure the premium STRING account and give it access to the destination.")
+    if any(kind in ("sticker", "video_note") and getattr(item, "caption", None)
+           for item, kind in zip(messages, kinds)):
+        raise CopyError("This media caption cannot be preserved.")
+    if transform:
+        messages = await transform(messages)
+        if len(messages) != len(kinds):
+            raise CopyError("The transformed post is incomplete.")
+    def check_cancel():
+        if cancelled and cancelled():
+            raise CopyError("Copy cancelled.")
+    check_cancel()
     target = large_sender if large else sender
     reply = {"reply_to_message_id": topic} if topic else {}
     with tempfile.TemporaryDirectory(prefix="telegram-copy-") as directory:
@@ -190,11 +201,13 @@ async def copy_post(source, sender, message, destination, topic=None, large_send
             for item, kind in zip(messages, kinds):
                 path, thumb = await _download(source, item, kind, directory)
                 album.append(ALBUM_TYPES[kind](path, **_caption(item), **_metadata(kind, item, thumb)))
+                check_cancel()
             await _send(target, "send_media_group", destination, large, album,
                         invert_media=getattr(messages[0], "invert_media", None), **reply)
         elif kinds[0]:
             item, kind = messages[0], kinds[0]
             path, thumb = await _download(source, item, kind, directory)
+            check_cancel()
             kwargs = _metadata(kind, item, thumb)
             if kind == "document":
                 kwargs["force_document"] = True

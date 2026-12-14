@@ -11,6 +11,8 @@ from utils.func import get_user_data, save_user_data
 from utils.func import get_user_data_key, is_premium_user, E
 from shared_client import app as X
 from utils.post_copy import CopyError, copy_post, parse_destination
+from utils.file_scraper import convert_links
+from utils.file_selection import cancel_selection
 from utils.batch_range import parse_batch_link, parse_batch_range
 from utils import maintenance
 from plugins.start import subscribe as sub
@@ -149,7 +151,19 @@ async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None):
     try:
         cfg_chat = await get_user_data_key(uid, 'chat_id', None)
         destination, topic = parse_destination(cfg_chat, d)
-        ids = await copy_post(u, c, m, destination, topic, large_sender=Y)
+        cancelled = lambda: maintenance.is_cancelled(('copy', uid))
+        filebots = await get_user_data_key(uid, 'file_sharing_bots', None)
+        active = filebots.get('active') if isinstance(filebots, dict) else None
+        if active:
+            bots = filebots.get('bots', {})
+            channel = bots.get(active) if isinstance(bots, dict) else None
+            if not isinstance(channel, int) or channel >= 0:
+                raise CopyError('Set the selected file bot DB channel using /filebot add.')
+            async def transform(messages):
+                return await convert_links(u, X, uid, messages, active, channel, cancelled=cancelled)
+            ids = await copy_post(u, c, m, destination, topic, large_sender=Y, transform=transform, cancelled=cancelled)
+        else:
+            ids = await copy_post(u, c, m, destination, topic, large_sender=Y, cancelled=cancelled)
         if copied_ids is not None:
             copied_ids.update(ids)
         return 'Copied.'
@@ -186,6 +200,17 @@ async def process_cmd(c, m):
 @X.on_message(filters.command(['cancel', 'stop']) & ~login_in_progress)
 async def cancel_cmd(c, m):
     uid = m.from_user.id
+    if maintenance.request_cancel(('copy', uid)):
+        cancel_selection(uid)
+        if is_user_active(uid):
+            await request_batch_cancel(uid)
+        await m.reply_text('Cancellation requested. The current transfer may finish, but no next upload or post will start.')
+        return
+    if cancel_selection(uid):
+        if is_user_active(uid):
+            await request_batch_cancel(uid)
+        await m.reply_text('Media selection cancelled; the current copy will stop.')
+        return
     if is_user_active(uid):
         if await request_batch_cancel(uid):
             await m.reply_text('Cancellation requested. The current batch will stop after the current download completes.')
@@ -199,7 +224,7 @@ async def cancel_cmd(c, m):
 
 @X.on_message(filters.text & filters.private & ~login_in_progress & ~filters.command([
     'start', 'batch', 'cancel', 'login', 'logout', 'stop', 'set', 
-    'pay', 'redeem', 'gencode', 'single', 'generate', 'keyinfo', 'encrypt', 'decrypt', 'keys', 'setbot', 'rembot', 'update']))
+    'pay', 'redeem', 'gencode', 'single', 'generate', 'keyinfo', 'encrypt', 'decrypt', 'keys', 'setbot', 'rembot', 'update', 'filebot']))
 async def text_handler(c, m):
     uid = m.from_user.id
     if uid not in Z: return

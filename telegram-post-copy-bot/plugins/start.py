@@ -38,6 +38,7 @@ async def set(_, message):
         BotCommand("status", "Check account status"),
         BotCommand("login", "🔑 Get into the bot"),
         BotCommand("setbot", "🧸 Add your bot for handling files"),
+        BotCommand("filebot", "Manage file-sharing bots"),
         BotCommand("logout", "🚪 Get out of the bot"),
         BotCommand("adl", "👻 Download audio from 30+ sites"),
         BotCommand("dl", "💀 Download videos from 30+ sites"),
@@ -119,7 +120,7 @@ async def send_or_edit_help_page(_, message, page_number):
         await message.delete()
         await message.reply(
             "Commands: /login, /logout, /setbot, /rembot, /single, /batch, "
-            "/settings, /status, /update, /cancel, /stop and /help. "
+            "/filebot, /settings, /status, /update, /cancel, /stop and /help. "
             "For /batch, send the start and end post links together."
         )
         return

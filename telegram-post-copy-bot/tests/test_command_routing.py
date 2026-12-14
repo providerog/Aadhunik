@@ -55,6 +55,12 @@ class CommandRoutingTests(unittest.IsolatedAsyncioTestCase):
         custom_filters.set_user_step(11,1)
         self.assertFalse(await self.handlers['handle_login_steps'](self.client,self.message))
 
+    async def test_filebot_is_not_consumed_as_batch_or_login_input(self):
+        self.message.text='/filebot add @sample_bot'
+        self.assertFalse(await self.handlers['text_handler'](self.client,self.message))
+        custom_filters.set_user_step(11,1)
+        self.assertFalse(await self.handlers['handle_login_steps'](self.client,self.message))
+
 
 if __name__ == '__main__':
     unittest.main()
