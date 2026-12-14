@@ -104,6 +104,10 @@ def _fingerprint(item):
     return (kind, getattr(media, "file_unique_id", None) or getattr(media, "file_id", None))
 
 
+def _provenance(item):
+    return (getattr(item, "reply_to_message_id", None), getattr(item, "media_group_id", None))
+
+
 async def _confirm_messages(source, peer_id, selected):
     try:
         actual = await _fetch_messages(source, peer_id, [item.id for item in selected])
@@ -116,7 +120,8 @@ async def _confirm_messages(source, peer_id, selected):
         fingerprint = _fingerprint(item)
         if (not current or getattr(getattr(current, "chat", None), "id", None) != peer_id or
                 getattr(getattr(current, "from_user", None), "id", None) != peer_id or
-                not fingerprint[1] or _fingerprint(current) != fingerprint):
+                not fingerprint[1] or _fingerprint(current) != fingerprint or
+                _provenance(current) != _provenance(item)):
             raise CopyError("A selected source file changed or disappeared. Retry and select again.")
         result.append(current)
     return result
@@ -199,8 +204,20 @@ async def _store(source, channel_id, selected, cancelled=None):
 
 
 def _require_request_match(items, request_id):
-    if any(getattr(item, "reply_to_message_id", None) != request_id for item in items):
-        raise CopyError("Source bot did not link every file to this request. No post was published.")
+    # A Telegram album is scoped to this source chat. An explicitly linked
+    # album item also identifies its otherwise unlinked siblings.
+    anchored_groups = {getattr(item, "media_group_id", None) for item in items
+                       if getattr(item, "reply_to_message_id", None) == request_id and
+                       getattr(item, "media_group_id", None)}
+    direct = sum(getattr(item, "reply_to_message_id", None) == request_id for item in items)
+    unverified = [item for item in items if getattr(item, "reply_to_message_id", None) != request_id and
+                  (getattr(item, "reply_to_message_id", None) is not None or
+                   getattr(item, "media_group_id", None) not in anchored_groups)]
+    if unverified:
+        grouped = sum(bool(getattr(item, "media_group_id", None)) for item in items)
+        raise CopyError(f"Source bot did not link every file to this request. No post was published. "
+                        f"Diagnostic: files={len(items)}, direct={direct}, grouped={grouped}, "
+                        f"anchored_albums={len(anchored_groups)}, unverified={len(unverified)}.")
 
 
 async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None, on_ambiguous="auto"):
@@ -238,7 +255,8 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
                     checked = await _confirm_messages(source, source_bot.id, candidates)
                     _require_request_match(checked, request.id)
                     if (len(checked) < len(observed) or any(
-                            before.id != after.id or _fingerprint(before) != _fingerprint(after)
+                            before.id != after.id or _fingerprint(before) != _fingerprint(after) or
+                            _provenance(before) != _provenance(after)
                             for before, after in zip(observed, checked))):
                         raise CopyError("Source files changed during upload; no link was created. Uploaded files may remain in the DB channel.")
                     if not checked[len(selected):]:
@@ -252,7 +270,8 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
                     except CopyError as exc:
                         raise CopyError(f"{exc} Uploaded files may remain in the DB channel.") from exc
                     if (len(latest) < len(selected) or any(
-                            before.id != after.id or _fingerprint(before) != _fingerprint(after)
+                            before.id != after.id or _fingerprint(before) != _fingerprint(after) or
+                            _provenance(before) != _provenance(after)
                             for before, after in zip(selected, latest))):
                         raise CopyError("Source files changed during upload; no link was created. Uploaded files may remain in the DB channel.")
                     if len(latest) == len(selected):

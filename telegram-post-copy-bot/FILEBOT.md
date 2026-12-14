@@ -25,7 +25,13 @@ Source bot ka join, verification aur premium aap khud apne `/login` account par 
 
 <!-- coderabbit-ai-generated-section:v1:2bbb2d7d348ee593efc76ad7d5bd5aa057d8f799f8b525230dd7ae5f2e7b22ab -->
 
-Bot file tabhi automatic select karta hai jab source bot use current request ka reply banakar bheje. Bina match wali file par post publish nahi hoti. Bot late replies ke liye wait karta hai aur upload ke baad source dobara check karta hai.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a3926e8869f2e17a7c81eb19cdd33a1a27a6ee6cdff17aed3e15913d8b9be6a5 -->
+
+Bot current request ke reply wali files automatic select karta hai. Usi source album ke baaki items bhi select hote hain agar us album ka koi item current request se linked ho. Bina match wali file par post publish nahi hoti; error mein sirf diagnostic counts aate hain. Bot late replies ke liye wait karta hai aur upload ke baad source dobara check karta hai.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

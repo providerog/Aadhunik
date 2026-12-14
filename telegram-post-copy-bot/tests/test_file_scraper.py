@@ -109,6 +109,36 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(CopyError, 'both be admins'):
             await scraper._validate_target(source, 'target_bot', -100123)
 
+    async def test_album_siblings_follow_directly_linked_item(self):
+        source = target_client()
+        anchor, sibling = item(11, reply=10), item(12)
+        anchor.media_group_id = sibling.media_group_id = 'album-a'
+        candidates = [anchor, sibling]
+        post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None)
+        with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=candidates)), \
+             patch.object(scraper, '_candidates', new=AsyncMock(return_value=candidates)), \
+             patch.object(scraper, '_confirm_messages', new=AsyncMock(return_value=candidates)), \
+             patch.object(scraper, '_store', new=AsyncMock(return_value=[31, 32])) as store:
+            result = await scraper.convert_links(source, NS(), 7, [post], 'target_bot', -100123)
+        self.assertEqual(store.await_args.args[2], candidates)
+        self.assertEqual(result[0].text, scraper.make_link('target_bot', -100123, [31, 32]))
+
+    async def test_unanchored_album_and_other_request_never_authorize_files(self):
+        anchor, other = item(11, reply=10), item(12)
+        anchor.media_group_id, other.media_group_id = 'album-a', 'album-b'
+        with self.assertRaisesRegex(CopyError, 'files=2, direct=1, grouped=2, anchored_albums=1, unverified=1'):
+            scraper._require_request_match([anchor, other], 10)
+        other.media_group_id, other.reply_to_message_id = 'album-a', 5
+        with self.assertRaisesRegex(CopyError, 'unverified=1'):
+            scraper._require_request_match([anchor, other], 10)
+
+    async def test_source_recheck_rejects_changed_album_provenance(self):
+        selected, changed = item(11, reply=10), item(11, reply=10)
+        selected.media_group_id, changed.media_group_id = 'album-a', 'album-b'
+        source = NS(get_messages=AsyncMock(return_value=[changed]))
+        with self.assertRaisesRegex(CopyError, 'changed or disappeared'):
+            await scraper._confirm_messages(source, 100, [selected])
+
     async def test_late_unlinked_media_blocks_upload_without_confirmation(self):
         source = target_client()
         candidates = [item(11, reply=10), item(12)]
