@@ -9,7 +9,7 @@ from config import OWNER_ID
 from utils.func import add_premium_user, is_private_chat
 from pyrogram import filters
 from pyrogram.types import InlineKeyboardButton as IK, InlineKeyboardMarkup as IKM
-from config import OWNER_ID, JOIN_LINK as JL , ADMIN_CONTACT as AC
+from config import OWNER_ID, JOIN_LINK as JL , ADMIN_CONTACT as AC, ENABLE_FORCE_SUB, ENABLE_PREMIUM
 import base64 as spy
 from utils.func import a1, a2, a3, a4, a5, a7, a8, a9, a10, a11
 from plugins.start import subscribe
@@ -17,6 +17,9 @@ from plugins.start import subscribe
 
 @bot_client.on(events.NewMessage(pattern='/add'))
 async def add_premium_handler(event):
+    if not ENABLE_PREMIUM:
+        await event.respond("Premium features are currently disabled.")
+        return
     if not await is_private_chat(event):
         await event.respond(
             'This command can only be used in private chats for security reasons.'
@@ -93,10 +96,12 @@ async def start_handler(client, message):
     pb = getattr(tm, spy.b64decode(attr1.encode()).decode())
     fd = getattr(pb, spy.b64decode(attr2.encode()).decode())
 
-    kb = IKM([
-        [IK(b7, url=JL)],
-        [IK(b8, url=AC)]
-    ])
+    buttons = []
+    if ENABLE_FORCE_SUB:
+        buttons.append([IK(b7, url=JL)])
+    if ENABLE_PREMIUM:
+        buttons.append([IK(b8, url=AC)])
+    kb = IKM(buttons) if buttons else None
 
     await getattr(message, b4)(
         fd,

@@ -31,6 +31,9 @@ OWNER_ID     = list(map(int, os.getenv("OWNER_ID", "").split()))  # space-separa
 STRING       = os.getenv("STRING", None)  # optional session string
 LOG_GROUP    = int(os.getenv("LOG_GROUP", "-1001234456"))
 FORCE_SUB    = int(os.getenv("FORCE_SUB", "-10012345567"))
+# Subscription checks and paid features are disabled unless explicitly enabled.
+ENABLE_FORCE_SUB = os.getenv("ENABLE_FORCE_SUB", "false").strip().lower() in ("1", "true", "yes", "on")
+ENABLE_PREMIUM = os.getenv("ENABLE_PREMIUM", "false").strip().lower() in ("1", "true", "yes", "on")
 
 # ─── SECURITY KEYS ──────────────────────────────────────────────────────────────
 MASTER_KEY   = os.getenv("MASTER_KEY", "gK8HzLfT9QpViJcYeB5wRa3DmN7P2xUq")  # session encryption

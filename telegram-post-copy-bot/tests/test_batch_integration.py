@@ -11,7 +11,7 @@ from pyrogram import filters
 def load_batch():
     app = NS(on_message=lambda *args, **kwargs: lambda function: function)
     stub_config = NS(API_ID=1, API_HASH='hash', LOG_GROUP=0, STRING=None, FORCE_SUB=0,
-                     FREEMIUM_LIMIT=10, PREMIUM_LIMIT=100)
+                     FREEMIUM_LIMIT=10, PREMIUM_LIMIT=100, ENABLE_PREMIUM=False)
     stub_utils = NS(get_user_data=AsyncMock(), save_user_data=AsyncMock(), get_user_data_key=AsyncMock(),
                     is_premium_user=AsyncMock(return_value=False), E=lambda value: (-10055, 10, 'private'))
     stub_encrypt = NS(dcs=lambda value: 'decoded', ecs=lambda value: 'encrypted')

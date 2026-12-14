@@ -6,7 +6,7 @@ import os, re, time, asyncio, json, asyncio
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.errors import UserNotParticipant
-from config import API_ID, API_HASH, LOG_GROUP, STRING, FORCE_SUB, FREEMIUM_LIMIT, PREMIUM_LIMIT
+from config import API_ID, API_HASH, LOG_GROUP, STRING, FORCE_SUB, FREEMIUM_LIMIT, PREMIUM_LIMIT, ENABLE_PREMIUM
 from utils.func import get_user_data, save_user_data
 from utils.func import get_user_data_key, is_premium_user, E
 from shared_client import app as X
@@ -162,7 +162,7 @@ async def process_cmd(c, m):
     uid = m.from_user.id
     cmd = m.command[0]
     
-    if FREEMIUM_LIMIT == 0 and not await is_premium_user(uid):
+    if ENABLE_PREMIUM and FREEMIUM_LIMIT == 0 and not await is_premium_user(uid):
         await m.reply_text("This bot does not provide free servies, get subscription from OWNER")
         return
     
@@ -263,7 +263,8 @@ async def text_handler(c, m):
             return
         
         count = int(m.text)
-        maxlimit = PREMIUM_LIMIT if await is_premium_user(uid) else FREEMIUM_LIMIT
+        maxlimit = (PREMIUM_LIMIT if not ENABLE_PREMIUM or await is_premium_user(uid)
+                    else FREEMIUM_LIMIT)
 
         if count < 1:
             await m.reply_text('Enter a number greater than zero.')

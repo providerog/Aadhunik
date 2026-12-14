@@ -6,7 +6,7 @@ from datetime import timedelta, datetime
 from shared_client import client as bot_client
 from telethon import events
 from utils.func import get_premium_details, is_private_chat, get_display_name, get_user_data, premium_users_collection, is_premium_user
-from config import OWNER_ID
+from config import OWNER_ID, ENABLE_PREMIUM
 import logging
 logging.basicConfig(format=
     '%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
@@ -33,6 +33,10 @@ async def status_handler(event):
     if user_data and "bot_token" in user_data:
         bot_active = True
     
+    if not ENABLE_PREMIUM:
+        await event.respond(f"**Login Status:** {'✅ Active' if session_active else '❌ Inactive'}")
+        return
+
     # Add premium status check
     premium_status = "❌ Not a premium member"
     premium_details = await get_premium_details(user_id)
@@ -51,6 +55,9 @@ async def status_handler(event):
 
 @bot_client.on(events.NewMessage(pattern='/transfer'))
 async def transfer_premium_handler(event):
+    if not ENABLE_PREMIUM:
+        await event.respond("Premium features are currently disabled.")
+        return
     if not await is_private_chat(event):
         await event.respond(
             'This command can only be used in private chats for security reasons.'
@@ -128,6 +135,9 @@ async def transfer_premium_handler(event):
         return
 @bot_client.on(events.NewMessage(pattern='/rem'))
 async def remove_premium_handler(event):
+    if not ENABLE_PREMIUM:
+        await event.respond("Premium features are currently disabled.")
+        return
     user_id = event.sender_id
     if not await is_private_chat(event):
         return

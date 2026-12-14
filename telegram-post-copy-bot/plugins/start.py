@@ -6,10 +6,10 @@ from shared_client import app
 from pyrogram import filters
 from pyrogram.errors import UserNotParticipant
 from pyrogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
-from config import LOG_GROUP, OWNER_ID, FORCE_SUB
+from config import LOG_GROUP, OWNER_ID, FORCE_SUB, ENABLE_FORCE_SUB, ENABLE_PREMIUM
 
 async def subscribe(app, message):
-    if FORCE_SUB:
+    if ENABLE_FORCE_SUB and FORCE_SUB:
         try:
           user = await app.get_chat_member(FORCE_SUB, message.from_user.id)
           if str(user.status) == "ChatMemberStatus.BANNED":
@@ -30,26 +30,31 @@ async def set(_, message):
         await message.reply("You are not authorized to use this command.")
         return
      
-    await app.set_bot_commands([
+    commands = [
         BotCommand("start", "🚀 Start the bot"),
         BotCommand("batch", "🫠 Extract in bulk"),
+        BotCommand("single", "Copy a post"),
+        BotCommand("status", "Check account status"),
         BotCommand("login", "🔑 Get into the bot"),
         BotCommand("setbot", "🧸 Add your bot for handling files"),
         BotCommand("logout", "🚪 Get out of the bot"),
         BotCommand("adl", "👻 Download audio from 30+ sites"),
         BotCommand("dl", "💀 Download videos from 30+ sites"),
-        BotCommand("status", "⟳ Refresh Payment status"),
-        BotCommand("transfer", "💘 Gift premium to others"),
-        BotCommand("add", "➕ Add user to premium"),
-        BotCommand("rem", "➖ Remove from premium"),
         BotCommand("rembot", "🤨 Remove your custom bot"),
         BotCommand("settings", "⚙️ Personalize things"),
-        BotCommand("plan", "🗓️ Check our premium plans"),
-        BotCommand("terms", "🥺 Terms and conditions"),
         BotCommand("help", "❓ If you're a noob, still!"),
         BotCommand("cancel", "🚫 Cancel login/batch/settings process"),
         BotCommand("stop", "🚫 Cancel batch process")
-    ])
+    ]
+    if ENABLE_PREMIUM:
+        commands.extend([
+            BotCommand("terms", "Terms and conditions"),
+            BotCommand("transfer", "Transfer premium"),
+            BotCommand("add", "Add premium"),
+            BotCommand("rem", "Remove premium"),
+            BotCommand("plan", "Check premium plans"),
+        ])
+    await app.set_bot_commands(commands)
  
     await message.reply("✅ Commands configured successfully!")
  
@@ -109,6 +114,13 @@ help_pages = [
  
  
 async def send_or_edit_help_page(_, message, page_number):
+    if not ENABLE_PREMIUM:
+        await message.delete()
+        await message.reply(
+            "Commands: /login, /logout, /setbot, /rembot, /single, /batch, "
+            "/settings, /status, /cancel, /stop and /help."
+        )
+        return
     if page_number < 0 or page_number >= len(help_pages):
         return
  
@@ -161,6 +173,9 @@ async def on_help_navigation(client, callback_query):
  
 @app.on_message(filters.command("terms") & filters.private)
 async def terms(client, message):
+    if not ENABLE_PREMIUM:
+        await message.reply_text("Premium features are currently disabled.")
+        return
     terms_text = (
         "> 📜 **Terms and Conditions** 📜\n\n"
         "✨ We are not responsible for user deeds, and we do not promote copyrighted content. If any user engages in such activities, it is solely their responsibility.\n"
@@ -179,6 +194,9 @@ async def terms(client, message):
  
 @app.on_message(filters.command("plan") & filters.private)
 async def plan(client, message):
+    if not ENABLE_PREMIUM:
+        await message.reply_text("Premium features are currently disabled.")
+        return
     plan_text = (
         "> 💰 **Premium Price**:\n\n Starting from $2 or 200 INR accepted via **__Amazon Gift Card__** (terms and conditions apply).\n"
         "📥 **Download Limit**: Users can download up to 100,000 files in a single batch command.\n"
@@ -198,6 +216,9 @@ async def plan(client, message):
  
 @app.on_callback_query(filters.regex("see_plan"))
 async def see_plan(client, callback_query):
+    if not ENABLE_PREMIUM:
+        await callback_query.answer("Premium features are currently disabled.", show_alert=True)
+        return
     plan_text = (
         "> 💰**Premium Price**\n\n Starting from $2 or 200 INR accepted via **__Amazon Gift Card__** (terms and conditions apply).\n"
         "📥 **Download Limit**: Users can download up to 100,000 files in a single batch command.\n"
@@ -217,6 +238,9 @@ async def see_plan(client, callback_query):
  
 @app.on_callback_query(filters.regex("see_terms"))
 async def see_terms(client, callback_query):
+    if not ENABLE_PREMIUM:
+        await callback_query.answer("Premium features are currently disabled.", show_alert=True)
+        return
     terms_text = (
         "> 📜 **Terms and Conditions** 📜\n\n"
         "✨ We are not responsible for user deeds, and we do not promote copyrighted content. If any user engages in such activities, it is solely their responsibility.\n"

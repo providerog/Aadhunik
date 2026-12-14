@@ -47,7 +47,21 @@ Please do start and max fork thanks
 
 This customization keeps the original media type, caption text, supported Telegram formatting and links when using `/single` or `/batch`. These commands ignore the rename, replacement, extra caption and custom thumbnail settings. A link to any item in an album copies the entire album once; a batch counts source message IDs and will skip album items already copied during that batch.
 
-1. Configure the required variables above, including your own `MASTER_KEY` and `IV_KEY`; keep them stable to retain access to saved sessions. Set `FREEMIUM_LIMIT` or grant your user premium access as described below.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:da21ec3abd6e67e6e213f73741fc1a495545746e3c86232ae9d8ef2cc6383654 -->
+
+1. Configure the required variables below, including your own `MASTER_KEY` and `IV_KEY`; keep them stable to retain access to saved sessions.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9a65ac1f559f25ad394d02b0738449a4b201eb7f4a93223fcd48261567c872f0 -->
+
+**Join Channel and Premium are disabled by default.** Any user who can chat with the bot can use `/single` and `/batch` without payment or channel membership; each user still needs access to their own source channel.
+
+<!-- /coderabbit-ai-generated:v1 --> The maximum batch size uses `PREMIUM_LIMIT` (default 500). To turn the original features back on later, set `ENABLE_FORCE_SUB=true` and a valid `FORCE_SUB` channel ID, or set `ENABLE_PREMIUM=true`, then restart the bot. Run `/set` as owner to refresh the command menu. Previously completed payments are still processed; new checkouts are rejected while Premium is disabled.
+
+<!-- /coderabbit-ai-generated:v1 -->
 2. Start the bot, use `/setbot` to configure the sending bot, and add that bot as an administrator able to post in the destination channel.
 3. Log in with `/login` or add a Pyrogram session from `/settings`. The logged-in account must be able to view the source channel. Treat session strings and bot tokens like passwords; do not commit them or share them publicly.
 4. In `/settings`, set Chat ID to the destination channel ID, or `-100CHANNELID/TOPIC_ID` for a topic. Use `/single` with a post link, or `/batch` with a starting link and message count.
@@ -97,8 +111,14 @@ To run the bot, you'll need to configure a few sensitive variables. Here's how t
   
 ### Additional Configuration Options:
 - **`STRING`**: (Optional) Add your **premium account session string** here to allow 4GB file uploads. This is **optional** and can be left empty if not used.
-- **`FREEMIUM_LIMIT`**: Default is `0`. Set this to any value you want to allow free users to extract content. If set to `0`, free users will not have access to any extraction features.
-- **`PREMIUM_LIMIT`**: Default is `500`. This is the batch limit for premium users. You can customize this to allow premium users to process more links/files in one batch.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:52ec29a61d6a93ddabc25986fbd9f34e266df883becedd7f0866007faf151312 -->
+
+- **`FREEMIUM_LIMIT`**: When Premium is enabled, this sets the free-user batch limit; `0` requires a Premium subscription.
+- **`PREMIUM_LIMIT`**: Maximum messages per batch for Premium users, or for all users while Premium is disabled (default `500`).
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **`YT_COOKIES`**: Yt cookies for downloading yt videos 
 - **`INSTA_COOKIES`**: If you want to enable instagram downloading fill cookiesn
 
