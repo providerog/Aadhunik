@@ -101,6 +101,18 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
             await scraper.convert_links(source, NS(), 7, [post], 'target_bot', -100123)
         choose.assert_not_awaited()
 
+    async def test_queue_rejects_unattributed_replies_without_upload_or_selection(self):
+        source = target_client()
+        candidates = [item(11)]
+        post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None)
+        with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=candidates)), \
+             patch.object(scraper, 'choose_media', new=AsyncMock()) as choose, \
+             patch.object(scraper, '_store', new=AsyncMock()) as store:
+            with self.assertRaisesRegex(CopyError, 'Queue paused to prevent mixing'):
+                await scraper.convert_links(source, NS(), 7, [post], 'target_bot', -100123, on_ambiguous='error')
+        choose.assert_not_awaited()
+        store.assert_not_awaited()
+
     async def test_copy_waits_for_selection_then_stores_and_rewrites(self):
         source = target_client()
         candidates = [item(11), item(12)]

@@ -6,14 +6,17 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
 from pyrogram.enums import ChatType
-from utils import custom_filters
+from utils import custom_filters, maintenance
 
 
 def capture_modules():
-    handlers = {}
+    class Handlers(dict):
+        callbacks = {}
+    handlers = Handlers()
     def on_message(filter):
         def register(fn):
             handlers[fn.__name__] = filter
+            handlers.callbacks[fn.__name__] = fn
             return fn
         return register
     app = NS(on_message=on_message)
@@ -60,6 +63,23 @@ class CommandRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.handlers['text_handler'](self.client,self.message))
         custom_filters.set_user_step(11,1)
         self.assertFalse(await self.handlers['handle_login_steps'](self.client,self.message))
+
+    async def test_queue_is_not_consumed_as_batch_or_login_input(self):
+        self.message.text='/queue done'
+        self.assertFalse(await self.handlers['text_handler'](self.client,self.message))
+        custom_filters.set_user_step(11,1)
+        self.assertFalse(await self.handlers['handle_login_steps'](self.client,self.message))
+
+    async def test_login_and_sending_bot_cannot_change_during_queue(self):
+        maintenance.begin_work(('copy', 11))
+        try:
+            for name in ('login_command', 'logout_command', 'set_bot_token', 'rem_bot_token'):
+                request = NS(from_user=NS(id=11), text='/example', reply_text=AsyncMock(), delete=AsyncMock())
+                await self.handlers.callbacks[name](self.client, request)
+                self.assertIn('/stop', request.reply_text.await_args.args[0])
+                request.delete.assert_not_awaited()
+        finally:
+            maintenance.end_work(('copy', 11))
 
 
 if __name__ == '__main__':

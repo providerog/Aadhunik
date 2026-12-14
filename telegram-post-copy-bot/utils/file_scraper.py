@@ -170,7 +170,9 @@ async def _store(source, channel_id, selected, cancelled=None):
     return ids
 
 
-async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None):
+async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None, on_ambiguous="select"):
+    if on_ambiguous not in ("select", "error"):
+        raise ValueError("Invalid ambiguous-response policy")
     links = list(dict.fromkeys(link for message in messages for link in bot_links(message)))
     links = [link for link in links if BOT_LINK.fullmatch(link).group(1).lower() != username.lower()]
     if not links:
@@ -195,6 +197,9 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
                 # Only messages explicitly replying to this request are attributed automatically.
                 if all(getattr(item, "reply_to_message_id", None) == request.id for item in candidates):
                     selected = candidates
+                elif on_ambiguous == "error":
+                    raise CopyError("Source bot did not identify which files belong to this request. "
+                                    "Queue paused to prevent mixing posts.")
                 else:
                     selected = await choose_media(control, owner, source, candidates, refresh,
                                                   context=f"Post {messages[0].id}; source bot @{source_username}.")

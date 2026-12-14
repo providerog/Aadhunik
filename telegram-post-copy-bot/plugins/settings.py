@@ -13,6 +13,7 @@ from config import OWNER_ID
 from utils.func import get_user_data_key, save_user_data, users_collection
 from utils.encrypt import ecs
 from utils.post_copy import parse_destination
+from utils import maintenance
 
 VIDEO_EXTENSIONS = {
     'mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm',
@@ -26,6 +27,9 @@ active_conversations = {}
 @gf.on(events.NewMessage(incoming=True, pattern='/settings'))
 async def settings_command(event):
     user_id = event.sender_id
+    if maintenance.is_working(('copy', user_id)):
+        await event.respond('Finish or /stop the current copy before changing settings.')
+        return
     await send_settings_message(event.chat_id, user_id)
 
 async def send_settings_message(chat_id, user_id):
@@ -59,6 +63,9 @@ async def send_settings_message(chat_id, user_id):
 @gf.on(events.CallbackQuery)
 async def callback_query_handler(event):
     user_id = event.sender_id
+    if maintenance.is_working(('copy', user_id)):
+        await event.respond('Finish or /stop the current copy before changing settings.')
+        return
     
     callback_actions = {
         b'setchat': {
@@ -135,11 +142,19 @@ __👉 **Note:** if you are using custom bot then your bot should be admin that 
             await event.respond('No thumbnail found to remove.')
 
 async def start_conversation(event, user_id, conv_type, prompt_message):
-    if user_id in active_conversations:
-        await event.respond('Previous conversation cancelled. Starting new one.')
-    
-    msg = await event.respond(f'{prompt_message}\n\n(Send /cancel to cancel this operation)')
-    active_conversations[user_id] = {'type': conv_type, 'message_id': msg.id}
+    previous = user_id in active_conversations
+    conversation = {'type': conv_type, 'message_id': None}
+    active_conversations[user_id] = conversation
+    try:
+        if previous:
+            await event.respond('Previous conversation cancelled. Starting new one.')
+        msg = await event.respond(f'{prompt_message}\n\n(Send /cancel to cancel this operation)')
+        if active_conversations.get(user_id) is conversation:
+            conversation['message_id'] = msg.id
+    except BaseException:
+        if active_conversations.get(user_id) is conversation:
+            active_conversations.pop(user_id, None)
+        raise
 
 @gf.on(events.NewMessage(pattern='/cancel'))
 async def cancel_conversation(event):

@@ -33,6 +33,7 @@ async def set(_, message):
     commands = [
         BotCommand("start", "🚀 Start the bot"),
         BotCommand("batch", "🫠 Extract in bulk"),
+        BotCommand("queue", "Queue posts one by one"),
         BotCommand("single", "Copy a post"),
         BotCommand("update", "Update and restart the bot"),
         BotCommand("status", "Check account status"),
@@ -119,7 +120,7 @@ async def send_or_edit_help_page(_, message, page_number):
     if not ENABLE_PREMIUM:
         await message.delete()
         await message.reply(
-            "Commands: /login, /logout, /setbot, /rembot, /single, /batch, "
+            "Commands: /login, /logout, /setbot, /rembot, /single, /batch, /queue, "
             "/filebot, /settings, /status, /update, /cancel, /stop and /help. "
             "For /batch, send the start and end post links together."
         )

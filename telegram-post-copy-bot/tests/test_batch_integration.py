@@ -55,6 +55,42 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         self.batch.get_user_data = AsyncMock(return_value={})
         self.assertIsNone(await self.batch.get_uclient(3))
 
+    async def test_queue_does_not_publish_bot_link_without_target_setting(self):
+        async def get_setting(uid, key, default=None):
+            return '-100123' if key == 'chat_id' else None
+        self.batch.get_user_data_key = AsyncMock(side_effect=get_setting)
+        post = NS(id=1, text='https://t.me/source_bot?start=abc', entities=None, media_group_id=None)
+        sender = NS(send_message=AsyncMock())
+        result = await self.batch.process_msg(sender, NS(), post, '3', 'private', 3, -10055,
+                                              on_ambiguous='error')
+        self.assertIn('/filebot add', result)
+        sender.send_message.assert_not_awaited()
+
+    async def test_queue_uses_error_policy_and_never_publishes_ambiguous_file(self):
+        async def get_setting(uid, key, default=None):
+            return '-100123' if key == 'chat_id' else {'active':'target_bot','bots':{'target_bot':-100777}}
+        self.batch.get_user_data_key = AsyncMock(side_effect=get_setting)
+        self.batch.convert_links = AsyncMock(side_effect=self.batch.CopyError('Queue paused to prevent mixing posts.'))
+        post = NS(id=1, text='https://t.me/source_bot?start=abc', entities=None, media_group_id=None)
+        sender = NS(send_message=AsyncMock())
+        result = await self.batch.process_msg(sender, NS(), post, '3', 'private', 3, -10055,
+                                              on_ambiguous='error')
+        self.assertIn('prevent mixing', result)
+        self.assertEqual(self.batch.convert_links.await_args.kwargs['on_ambiguous'], 'error')
+        sender.send_message.assert_not_awaited()
+
+    async def test_queued_received_media_uses_control_bot_to_download(self):
+        async def get_setting(uid, key, default=None):
+            return '-100123' if key == 'chat_id' else None
+        self.batch.get_user_data_key = AsyncMock(side_effect=get_setting)
+        received = message(1, photo=media())
+        control_source, sender = Source(), NS(send_photo=AsyncMock())
+        result = await self.batch.process_msg(sender, NS(), received, '3', 'private', 3, 3,
+                                              post_source=control_source, on_ambiguous='error')
+        self.assertEqual(result, 'Copied.')
+        self.assertTrue(control_source.paths)
+        sender.send_photo.assert_awaited_once()
+
     async def test_legacy_session_is_migrated_after_login(self):
         self.batch.get_user_data = AsyncMock(return_value={'session_string': 'legacy-session'})
         self.batch.dcs = Mock(side_effect=ValueError())

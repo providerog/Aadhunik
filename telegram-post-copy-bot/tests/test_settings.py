@@ -1,8 +1,10 @@
+import asyncio
 import importlib.util
 import sys
 import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock, patch
+from utils import maintenance
 
 
 def load_settings():
@@ -49,6 +51,42 @@ class SettingsTests(unittest.IsolatedAsyncioTestCase):
             await self.settings.callback_query_handler(event)
         old.stop.assert_awaited_once()
         self.assertNotIn(3, batch.UC)
+
+    async def test_settings_cannot_change_during_a_copy(self):
+        maintenance.begin_work(('copy', 3))
+        event = NS(sender_id=3, data=b'setchat', respond=AsyncMock())
+        try:
+            await self.settings.callback_query_handler(event)
+            self.assertIn('/stop', event.respond.await_args.args[0])
+            self.assertNotIn(3, self.settings.active_conversations)
+        finally:
+            maintenance.end_work(('copy', 3))
+
+    async def test_conversation_is_registered_before_prompt_and_cancel_is_not_undone(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def respond(*args):
+            entered.set()
+            await release.wait()
+            return NS(id=5)
+        event = NS(respond=respond)
+        task = asyncio.create_task(self.settings.start_conversation(event, 3, 'setchat', 'prompt'))
+        await asyncio.wait_for(entered.wait(), 1)
+        self.assertIn(3, self.settings.active_conversations)
+        self.settings.active_conversations.pop(3)
+        release.set()
+        await task
+        self.assertNotIn(3, self.settings.active_conversations)
+
+    async def test_cancelled_prompt_does_not_leave_settings_conversation(self):
+        entered = asyncio.Event()
+        async def respond(*args):
+            entered.set()
+            await asyncio.Event().wait()
+        task = asyncio.create_task(self.settings.start_conversation(NS(respond=respond), 3, 'setchat', 'prompt'))
+        await asyncio.wait_for(entered.wait(), 1)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertNotIn(3, self.settings.active_conversations)
 
 
 if __name__ == '__main__':

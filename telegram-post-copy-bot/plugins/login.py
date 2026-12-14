@@ -13,6 +13,7 @@ from utils.func import save_user_session, get_user_data, remove_user_session, sa
 from utils.encrypt import ecs, dcs
 from plugins.batch import UB, UC
 from utils.custom_filters import login_in_progress, set_user_step, get_user_step
+from utils import maintenance
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 model = "v3saver Team SPY"
@@ -25,6 +26,9 @@ login_cache = {}
 @bot.on_message(filters.command('login'))
 async def login_command(client, message):
     user_id = message.from_user.id
+    if maintenance.is_working(('copy', user_id)):
+        await message.reply_text('Finish or /stop the current copy before changing login.')
+        return
     set_user_step(user_id, STEP_PHONE)
     login_cache.pop(user_id, None)
     await message.delete()
@@ -38,6 +42,9 @@ Example: `+12345678900`"""
 @bot.on_message(filters.command("setbot"))
 async def set_bot_token(C, m):
     user_id = m.from_user.id
+    if maintenance.is_working(('copy', user_id)):
+        await m.reply_text('Finish or /stop the current copy before changing the sending bot.')
+        return
     args = m.text.split(" ", 1)
     if user_id in UB:
         try:
@@ -68,6 +75,9 @@ async def set_bot_token(C, m):
 @bot.on_message(filters.command("rembot"))
 async def rem_bot_token(C, m):
     user_id = m.from_user.id
+    if maintenance.is_working(('copy', user_id)):
+        await m.reply_text('Finish or /stop the current copy before changing the sending bot.')
+        return
     if user_id in UB:
         try:
             await UB[user_id].stop()
@@ -95,7 +105,7 @@ async def rem_bot_token(C, m):
     
 @bot.on_message(login_in_progress & filters.text & filters.private & ~filters.command([
     'start', 'batch', 'cancel', 'login', 'logout', 'stop', 'set', 'pay',
-    'redeem', 'gencode', 'generate', 'keyinfo', 'encrypt', 'decrypt', 'keys', 'setbot', 'rembot', 'update', 'filebot']))
+    'redeem', 'gencode', 'generate', 'keyinfo', 'encrypt', 'decrypt', 'keys', 'setbot', 'rembot', 'update', 'filebot', 'queue']))
 async def handle_login_steps(client, message):
     user_id = message.from_user.id
     text = message.text.strip()
@@ -237,6 +247,9 @@ async def cancel_command(client, message):
 @bot.on_message(filters.command('logout'))
 async def logout_command(client, message):
     user_id = message.from_user.id
+    if maintenance.is_working(('copy', user_id)):
+        await message.reply_text('Finish or /stop the current copy before changing login.')
+        return
     await message.delete()
     status_msg = await message.reply('🔄 Processing logout request...')
     try:

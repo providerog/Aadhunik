@@ -13,6 +13,7 @@ from shared_client import app as X
 from utils.post_copy import CopyError, copy_post, parse_destination
 from utils.file_scraper import convert_links
 from utils.file_selection import cancel_selection
+from utils.link_rewrite import bot_links
 from utils.batch_range import parse_batch_link, parse_batch_range
 from utils import maintenance
 from plugins.start import subscribe as sub
@@ -147,7 +148,7 @@ async def get_uclient(uid):
         return None
 
 
-async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None):
+async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None, on_ambiguous="select"):
     try:
         cfg_chat = await get_user_data_key(uid, 'chat_id', None)
         destination, topic = parse_destination(cfg_chat, d)
@@ -160,10 +161,18 @@ async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None):
             if not isinstance(channel, int) or channel >= 0:
                 raise CopyError('Set the selected file bot DB channel using /filebot add.')
             async def transform(messages):
-                return await convert_links(u, X, uid, messages, active, channel, cancelled=cancelled)
-            ids = await copy_post(u, c, m, destination, topic, large_sender=Y, transform=transform, cancelled=cancelled)
+                if on_ambiguous == 'select':
+                    return await convert_links(u, X, uid, messages, active, channel, cancelled=cancelled)
+                return await convert_links(u, X, uid, messages, active, channel, cancelled=cancelled, on_ambiguous=on_ambiguous)
+            ids = await copy_post(post_source or u, c, m, destination, topic, large_sender=Y, transform=transform, cancelled=cancelled)
+        elif on_ambiguous == 'error':
+            async def require_filebot(messages):
+                if any(bot_links(item) for item in messages):
+                    raise CopyError('Set a target file bot with /filebot add before converting bot links.')
+                return messages
+            ids = await copy_post(post_source or u, c, m, destination, topic, large_sender=Y, transform=require_filebot, cancelled=cancelled)
         else:
-            ids = await copy_post(u, c, m, destination, topic, large_sender=Y, cancelled=cancelled)
+            ids = await copy_post(post_source or u, c, m, destination, topic, large_sender=Y, cancelled=cancelled)
         if copied_ids is not None:
             copied_ids.update(ids)
         return 'Copied.'
@@ -185,7 +194,7 @@ async def process_cmd(c, m):
     if await sub(c, m) == 1: return
     pro = await m.reply_text('Doing some checks hold on...')
     
-    if is_user_active(uid):
+    if is_user_active(uid) or maintenance.is_working(('copy', uid)):
         await pro.edit('You have an active task. Use /stop to cancel it.')
         return
     
@@ -224,7 +233,7 @@ async def cancel_cmd(c, m):
 
 @X.on_message(filters.text & filters.private & ~login_in_progress & ~filters.command([
     'start', 'batch', 'cancel', 'login', 'logout', 'stop', 'set', 
-    'pay', 'redeem', 'gencode', 'single', 'generate', 'keyinfo', 'encrypt', 'decrypt', 'keys', 'setbot', 'rembot', 'update', 'filebot']))
+    'pay', 'redeem', 'gencode', 'single', 'generate', 'keyinfo', 'encrypt', 'decrypt', 'keys', 'setbot', 'rembot', 'update', 'filebot', 'queue']))
 async def text_handler(c, m):
     uid = m.from_user.id
     if uid not in Z: return
