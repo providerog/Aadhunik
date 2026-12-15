@@ -31,9 +31,36 @@ def target_client():
     return client
 
 
+class DeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_wrong_target_delivery_blocks_destination_even_when_uploads_match(self):
+        scraper._locks.clear()
+        source = target_client()
+        candidate = item(11, reply=10)
+        stored = item(31, peer=-100123, file_id='the-uploaded-file')
+        unrelated = item(41, peer=200, file_id='wrong-db-file')
+        post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None, media_group_id=None)
+        sender = NS(send_message=AsyncMock())
+
+        async def transform(messages):
+            return await scraper.convert_links(source, NS(), 7, messages, 'target_bot', -100123)
+
+        with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(side_effect=[[candidate], [unrelated]])), \
+             patch.object(scraper, '_candidates', new=AsyncMock(return_value=[candidate])), \
+             patch.object(scraper, '_confirm_messages', new=AsyncMock(return_value=[candidate])), \
+             patch.object(scraper, '_store', new=AsyncMock(return_value=[stored])):
+            with self.assertRaisesRegex(CopyError, 'target FileBot returned different files'):
+                await copy_post(source, sender, post, -100999, transform=transform)
+        payload = scraper.make_link('target_bot', -100123, [31]).split('?start=')[1]
+        source.send_message.assert_awaited_with(200, f'/start {payload}')
+        sender.send_message.assert_not_awaited()
+
+
 class ScraperTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         scraper._locks.clear()
+        verifier = patch.object(scraper, '_verify_delivery', new_callable=AsyncMock)
+        self.verify_delivery = verifier.start()
+        self.addCleanup(verifier.stop)
 
     async def test_candidates_include_only_incoming_media_from_requested_bot(self):
         values = [item(13), item(12, sender=999), item(9), item(14, peer=999)]
@@ -118,7 +145,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=candidates)), \
              patch.object(scraper, '_candidates', new=AsyncMock(return_value=candidates)), \
              patch.object(scraper, '_confirm_messages', new=AsyncMock(return_value=candidates)), \
-             patch.object(scraper, '_store', new=AsyncMock(return_value=[31, 32])) as store:
+             patch.object(scraper, '_store', new=AsyncMock(return_value=[item(31), item(32)])) as store:
             result = await scraper.convert_links(source, NS(), 7, [post], 'target_bot', -100123)
         self.assertEqual(store.await_args.args[2], candidates)
         self.assertEqual(result[0].text, scraper.make_link('target_bot', -100123, [31, 32]))
@@ -159,7 +186,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=candidates)), \
              patch.object(scraper, '_candidates', new=AsyncMock(return_value=candidates)), \
              patch.object(scraper, '_confirm_messages', new=AsyncMock(return_value=candidates)), \
-             patch.object(scraper, '_store', new=AsyncMock(return_value=list(range(31, 76)))) as store:
+             patch.object(scraper, '_store', new=AsyncMock(return_value=[item(mid) for mid in range(31, 76)])) as store:
             await scraper.convert_links(source, NS(), 7, [post], 'target_bot', -100123)
         self.assertEqual(store.await_args.args[2], candidates)
 
@@ -212,7 +239,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=candidates)), \
              patch.object(scraper, '_candidates', new=AsyncMock(return_value=candidates)), \
              patch.object(scraper, '_confirm_messages', new=AsyncMock(return_value=candidates)), \
-             patch.object(scraper, '_store', new=AsyncMock(return_value=[31, 33])):
+             patch.object(scraper, '_store', new=AsyncMock(return_value=[item(31), item(33)])):
             with self.assertRaisesRegex(CopyError, 'Other messages'):
                 await copy_post(source, sender, post, -100999, transform=transform)
         sender.send_message.assert_not_awaited()
@@ -224,7 +251,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(side_effect=[[first], [first, later]])), \
              patch.object(scraper, '_candidates', new=AsyncMock(side_effect=[[first, later], [first, later]])), \
              patch.object(scraper, '_confirm_messages', new=AsyncMock(side_effect=lambda s, p, items: items)), \
-             patch.object(scraper, '_store', new=AsyncMock(side_effect=[[31], [32]])) as store:
+             patch.object(scraper, '_store', new=AsyncMock(side_effect=[[item(31)], [item(32)]])) as store:
             result = await scraper.convert_links(source, NS(), 7, [post], 'target_bot', -100123)
         self.assertEqual([call.args[2] for call in store.await_args_list], [[first], [later]])
         self.assertEqual(result[0].text, scraper.make_link('target_bot', -100123, [31, 32]))
@@ -241,7 +268,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=[first])), \
              patch.object(scraper, '_candidates', new=AsyncMock(return_value=[first, item(12)])), \
              patch.object(scraper, '_confirm_messages', new=AsyncMock(return_value=[first])), \
-             patch.object(scraper, '_store', new=AsyncMock(return_value=[31])) as store:
+             patch.object(scraper, '_store', new=AsyncMock(return_value=[item(31)])) as store:
             with self.assertRaisesRegex(CopyError, 'did not link every file'):
                 await copy_post(source, sender, post, -100999, transform=transform)
         store.assert_awaited_once()
@@ -258,7 +285,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=[candidate])), \
              patch.object(scraper, '_candidates', new=AsyncMock(return_value=[changed])), \
              patch.object(scraper, '_confirm_messages', new=AsyncMock(return_value=[candidate])), \
-             patch.object(scraper, '_store', new=AsyncMock(return_value=[31])):
+             patch.object(scraper, '_store', new=AsyncMock(return_value=[item(31)])):
             with self.assertRaisesRegex(CopyError, 'changed during upload'):
                 await copy_post(source, sender, post, -100999, transform=transform)
         sender.send_message.assert_not_awaited()
@@ -273,7 +300,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(side_effect=[[first], [first]])), \
              patch.object(scraper, '_candidates', new=AsyncMock(return_value=[first, later])), \
              patch.object(scraper, '_confirm_messages', new=AsyncMock(side_effect=lambda s, p, items: items)), \
-             patch.object(scraper, '_store', new=AsyncMock(return_value=[31])) as store:
+             patch.object(scraper, '_store', new=AsyncMock(return_value=[item(31)])) as store:
             with self.assertRaisesRegex(CopyError, 'changed during upload'):
                 await copy_post(source, sender, post, -100999, transform=transform)
         store.assert_awaited_once()
@@ -296,7 +323,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(scraper, '_wait_for_candidates', new=wait), \
                  patch.object(scraper, '_candidates', new=AsyncMock(side_effect=lambda s, p, i: [item(i + 1, reply=i)])), \
                  patch.object(scraper, '_confirm_messages', new=confirmed), \
-                 patch.object(scraper, '_store', new=AsyncMock(side_effect=[[31], [32]])):
+                 patch.object(scraper, '_store', new=AsyncMock(side_effect=[[item(31)], [item(32)]])):
                 first = asyncio.create_task(scraper.convert_links(source, NS(), 7, [posts[0]], 'target_bot', -100123))
                 await asyncio.wait_for(first_started.wait(), 1)
                 second = asyncio.create_task(scraper.convert_links(source, NS(), 7, [posts[1]], 'target_bot', -100123))
@@ -327,7 +354,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
                 source = NS(send_photo=AsyncMock(return_value=stored),
                             get_messages=AsyncMock(return_value=[stored]))
                 with patch.object(scraper, '_download', new=download):
-                    self.assertEqual(await scraper._store(source, channel, [item(11)]), [31])
+                    self.assertEqual([value.id for value in await scraper._store(source, channel, [item(11)])], [31])
                 source.send_photo.assert_awaited_once()
                 self.assertEqual(source.send_photo.await_args.args[0], channel)
                 source.get_messages.assert_awaited_once_with(channel, [31], replies=0)
@@ -344,7 +371,7 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         source = NS(send_photo=AsyncMock(side_effect=upload), get_messages=AsyncMock(side_effect=get_messages))
         with patch.object(scraper, '_download', new=download):
             ids = await scraper._store(source, -100123, [item(mid) for mid in range(1, 206)])
-        self.assertEqual(ids, list(range(1, 206)))
+        self.assertEqual([value.id for value in ids], list(range(1, 206)))
         self.assertEqual([len(call.args[1]) for call in source.get_messages.await_args_list], [200, 5])
 
     async def test_store_rejects_wrong_channel_missing_or_changed_files(self):

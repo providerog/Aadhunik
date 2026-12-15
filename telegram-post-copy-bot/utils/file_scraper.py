@@ -42,7 +42,7 @@ async def _validate_target(source, username, channel_id):
         privileges = getattr(account_member, "privileges", None)
         if account_member.status == enums.ChatMemberStatus.ADMINISTRATOR and privileges and not privileges.can_post_messages:
             raise CopyError("Give the /login account permission to post in the target DB channel.")
-        return account
+        return account, bot
     except CopyError:
         raise
     except RPCError as exc:
@@ -200,7 +200,7 @@ async def _store(source, channel_id, selected, cancelled=None):
         raise
     except RPCError as exc:
         raise CopyError(f"Target DB upload failed ({type(exc).__name__}); already uploaded files may remain.") from exc
-    return [message.id for message in stored]
+    return stored
 
 
 def _require_request_match(items, request_id):
@@ -220,6 +220,32 @@ def _require_request_match(items, request_id):
                         f"anchored_albums={len(anchored_groups)}, unverified={len(unverified)}.")
 
 
+async def _verify_delivery(source, account_id, target_id, channel_id, link, stored, cancelled):
+    """Check what the target bot actually serves before publishing a new link."""
+    payload = BOT_LINK.fullmatch(link).group(2)
+
+    def delivery_key(message):
+        kind = media_type(message)
+        return kind, getattr(getattr(message, kind, None), "file_unique_id", None) if kind else None
+
+    expected = [delivery_key(message) for message in stored]
+    if any(not file_id for _, file_id in expected):
+        raise CopyError("Could not verify the new link: uploaded media has no stable file ID. No post was published.")
+    lock = _locks.setdefault((account_id, target_id), asyncio.Lock())
+    async with lock:
+        _check_cancel(cancelled)
+        try:
+            request = await source.send_message(target_id, f"/start {payload}")
+            delivered = await _wait_for_candidates(source, target_id, request.id, cancelled)
+        except (RPCError, CopyError) as exc:
+            _check_cancel(cancelled)
+            raise CopyError("Could not verify the new link in the target FileBot. Check its access requirements "
+                            f"and DB channel {channel_id}. No post was published; uploaded files may remain.") from exc
+        if [delivery_key(message) for message in delivered] != expected:
+            raise CopyError(f"The target FileBot returned different files. Check its DB channel {channel_id}. "
+                            "No post was published; uploaded files may remain.")
+
+
 async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None, on_ambiguous="auto"):
     # Keep accepting existing policy names; none can publish unverified files.
     if on_ambiguous not in ("auto", "select", "error"):
@@ -230,7 +256,7 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
         return messages
     logger.info("FileBot conversion started bot=@%s db_channel=%s", username, channel_id)
     try:
-        account = await _validate_target(source, username, channel_id)
+        account, target_bot = await _validate_target(source, username, channel_id)
     except CopyError:
         logger.warning("FileBot target validation failed bot=@%s db_channel=%s", username, channel_id)
         raise
@@ -248,7 +274,7 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
                 _check_cancel(cancelled)
                 request = await source.send_message(source_bot.id, f"/start {payload}")
                 candidates = await _wait_for_candidates(source, source_bot.id, request.id, cancelled)
-                selected, ids, observed = [], [], []
+                selected, stored, observed = [], [], []
                 while True:
                     _require_request_match(candidates, request.id)
                     _check_cancel(cancelled)
@@ -261,7 +287,7 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
                         raise CopyError("Source files changed during upload; no link was created. Uploaded files may remain in the DB channel.")
                     if not checked[len(selected):]:
                         raise CopyError("A late source file disappeared; no link was created. Uploaded files may remain in the DB channel.")
-                    ids.extend(await _store(source, channel_id, checked[len(selected):], cancelled))
+                    stored.extend(await _store(source, channel_id, checked[len(selected):], cancelled))
                     selected = checked
                     _check_cancel(cancelled)
                     try:
@@ -278,8 +304,13 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
                         break
                     observed = latest
                     candidates = await _wait_for_candidates(source, source_bot.id, request.id, cancelled)
-                replacements[link] = make_link(username, channel_id, ids)
-                logger.info("FileBot files verified bot=@%s db_channel=%s message_ids=%s", username, channel_id, ids)
+                ids = [message.id for message in stored]
+                new_link = make_link(username, channel_id, ids)
+            # Release the source lock before acquiring the target lock so two
+            # conversions with reversed bot roles cannot deadlock.
+            await _verify_delivery(source, account.id, target_bot.id, channel_id, new_link, stored, cancelled)
+            replacements[link] = new_link
+            logger.info("FileBot delivery verified bot=@%s db_channel=%s message_ids=%s", username, channel_id, ids)
         except CopyError as exc:
             logger.warning("FileBot conversion failed bot=@%s db_channel=%s error=%s", username, channel_id, type(exc).__name__)
             raise

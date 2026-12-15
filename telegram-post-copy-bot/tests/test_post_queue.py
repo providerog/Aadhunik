@@ -234,6 +234,9 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
                 return NS(id=-100777, type=enums.ChatType.CHANNEL)
             return NS(id=100, type=enums.ChatType.BOT)
         async def send_request(peer, text):
+            if peer == 200:
+                events.append('verify')
+                return NS(id=40 + len(saved))
             events.append(text)
             return NS(id=10 if text.endswith('a') else 20)
         async def download(source, message, kind, directory):
@@ -260,12 +263,18 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         maintenance.begin_work(('copy', 7))
         state.pending.extend([self.plugin.QueueItem('link', ('example', 1, 'public')),
                               self.plugin.QueueItem('link', ('example', 2, 'public'))])
+        async def wait_for_files(source, peer, request_id, cancelled):
+            if peer == 200:
+                stored = saved[request_id - 10]
+                return [file_item(request_id + 5, peer=200, file_id=stored.photo.file_unique_id)]
+            return candidates[request_id]
+
         with patch.object(file_scraper, '_download', new=download), \
-             patch.object(file_scraper, '_wait_for_candidates', new=AsyncMock(side_effect=lambda s, p, i, c: candidates[i])), \
+             patch.object(file_scraper, '_wait_for_candidates', new=wait_for_files), \
              patch.object(file_scraper, '_candidates', new=AsyncMock(side_effect=lambda s, p, i: candidates[i])):
             await self.plugin._worker(state)
         self.assertEqual((state.success, state.skipped), (2, 0))
-        self.assertEqual(events, ['/start a', 'download:11', 'post', '/start b', 'download:21', 'post'])
+        self.assertEqual(events, ['/start a', 'download:11', 'verify', 'post', '/start b', 'download:21', 'verify', 'post'])
         self.assertIn(file_scraper.make_link('target_bot', -100777, [31]), sender.send_message.await_args_list[0].args[1])
         self.assertIn(file_scraper.make_link('target_bot', -100777, [32]), sender.send_message.await_args_list[1].args[1])
 

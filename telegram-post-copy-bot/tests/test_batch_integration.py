@@ -108,8 +108,9 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         async def download(*args):
             return '/tmp/synthetic-file', None
         self.batch.get_user_data_key = AsyncMock(side_effect=get_setting)
+        delivered = file_item(32, peer=200, file_id=stored.photo.file_unique_id)
         with patch.object(file_scraper, '_download', new=download), \
-             patch.object(file_scraper, '_wait_for_candidates', new=AsyncMock(return_value=[candidate])), \
+             patch.object(file_scraper, '_wait_for_candidates', new=AsyncMock(side_effect=[[candidate], [delivered]])), \
              patch.object(file_scraper, '_candidates', new=AsyncMock(return_value=[candidate])):
             result = await self.batch.process_msg(sender, source, post, '3', 'private', 3, -10055,
                                                   post_source=Source(), on_ambiguous='error', queue_format=True)
