@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock, Mock, patch
 import asyncio
 
 from utils.batch_range import parse_batch_range
-from test_batch_integration import load_batch
+from test_batch_integration import configure_batch_test, load_batch
+from test_post_copy import Source, message, media
 
 
 def parser(link):
@@ -77,23 +78,17 @@ class BatchInteractionTests(unittest.IsolatedAsyncioTestCase):
         batch = load_batch()
         batch.E = parser
         batch.Z[3] = {'step':'start'}
-        sender = NS()
-        batch.UB[3] = sender
-        batch.get_ubot = AsyncMock(return_value=sender)
-        batch.get_uclient = AsyncMock(return_value=NS())
-        batch.get_msg = AsyncMock(return_value=NS(id=1))
-        batch.process_msg = AsyncMock(return_value='Copied.')
-        batch.add_active_batch = AsyncMock()
-        batch.update_batch_progress = AsyncMock()
-        batch.remove_active_batch = AsyncMock()
-        batch.should_cancel = Mock(return_value=False)
+        sender = NS(send_photo=AsyncMock(side_effect=[
+            NS(id=i, chat=NS(id=-100999)) for i in range(25, 28)]))
+        configure_batch_test(batch, sender, Source())
+        batch.get_msg = AsyncMock(side_effect=lambda *args: message(args[3], photo=media()))
         status=NS(id=99,edit=AsyncMock())
         self.msg.reply_text = AsyncMock(return_value=status)
-        self.msg.text = 'https://t.me/c/1234567890/7 https://t.me/c/1234567890/9'
+        self.msg.text = 'https://t.me/c/55/7 https://t.me/c/55/9'
         with patch.object(batch.asyncio,'sleep',new=AsyncMock()):
             await batch.text_handler(None,self.msg)
         self.assertEqual([call.args[3] for call in batch.get_msg.await_args_list],[7,8,9])
-        self.assertIn('Success: 3/3',self.msg.reply_text.await_args.args[0])
+        self.assertIn('3 published',self.msg.reply_text.await_args.args[0])
 
     async def test_oversized_range_can_be_retried_with_links(self):
         batch = load_batch()

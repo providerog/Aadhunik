@@ -171,7 +171,7 @@ class FeatureSwitchTests(unittest.IsolatedAsyncioTestCase):
         module.get_uclient=AsyncMock(return_value=None)
         msg=NS(from_user=NS(id=3), chat=NS(id=3), text='2',reply_text=AsyncMock(return_value=NS(edit=AsyncMock())))
         await module.text_handler(None,msg)
-        self.assertEqual(msg.reply_text.await_args.args[0], 'Processing batch...')
+        self.assertEqual(msg.reply_text.await_args.args[0], 'Configure /login and /setbot first.')
         module.is_premium_user.assert_not_awaited()
 
     async def test_disabled_purchase_rejects_new_payments_but_accepts_completed(self):

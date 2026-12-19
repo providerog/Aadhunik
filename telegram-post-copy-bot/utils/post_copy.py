@@ -120,7 +120,8 @@ async def _get_album(source, message):
     except RPCError as exc:
         raise _source_failure("album lookup", exc) from exc
     messages = [item for item in candidates if item is not None and
-                getattr(item, "media_group_id", None) == message.media_group_id]
+                getattr(item, "media_group_id", None) == message.media_group_id and
+                getattr(getattr(item, "chat", None), "id", None) == message.chat.id]
     if len(messages) < 2 or not any(item.id == message.id for item in messages):
         raise CopyError("The complete original album could not be retrieved.")
     return sorted(messages, key=lambda item: item.id)
@@ -170,9 +171,11 @@ async def _download(source, message, kind, directory):
     return path, thumb
 
 
-async def copy_post(source, sender, message, destination, topic=None, large_sender=None, transform=None, cancelled=None, preprocess=None):
+async def copy_post(source, sender, message, destination, topic=None, large_sender=None, transform=None, cancelled=None, preprocess=None, *, before_send=None, after_send=None, resolved_album=None):
     """Copy a post or its complete album, with an optional link transform."""
-    if getattr(message, "media_group_id", None):
+    if resolved_album is not None:
+        messages = resolved_album
+    elif getattr(message, "media_group_id", None):
         messages = await _get_album(source, message)
     else:
         messages = [message]
@@ -208,6 +211,14 @@ async def copy_post(source, sender, message, destination, topic=None, large_send
     check_cancel()
     target = large_sender if large else sender
     reply = {"reply_to_message_id": topic} if topic else {}
+    async def publish(method, *args, **kwargs):
+        check_cancel()
+        if before_send:
+            await before_send()
+        result = await _send(target, method, destination, large, *args, **kwargs)
+        if after_send:
+            await after_send(result if isinstance(result, list) else [result])
+
     with tempfile.TemporaryDirectory(prefix="telegram-copy-") as directory:
         if len(messages) > 1:
             album = []
@@ -215,7 +226,7 @@ async def copy_post(source, sender, message, destination, topic=None, large_send
                 path, thumb = await _download(source, item, kind, directory)
                 album.append(ALBUM_TYPES[kind](path, **_caption(item), **_metadata(kind, item, thumb)))
                 check_cancel()
-            await _send(target, "send_media_group", destination, large, album,
+            await publish("send_media_group", album,
                         invert_media=getattr(messages[0], "invert_media", None), **reply)
         elif kinds[0]:
             item, kind = messages[0], kinds[0]
@@ -230,9 +241,9 @@ async def copy_post(source, sender, message, destination, topic=None, large_send
                 raise CopyError("This media caption cannot be preserved.")
             if kind in ("photo", "video", "animation"):
                 kwargs["invert_media"] = getattr(item, "invert_media", None)
-            await _send(target, "send_" + kind, destination, large, path, **kwargs, **reply)
+            await publish("send_" + kind, path, **kwargs, **reply)
         else:
             item = messages[0]
-            await _send(target, "send_message", destination, large, str(item.text),
+            await publish("send_message", str(item.text),
                         entities=getattr(item, "entities", None), parse_mode=enums.ParseMode.DISABLED, **reply)
     return {item.id for item in messages}

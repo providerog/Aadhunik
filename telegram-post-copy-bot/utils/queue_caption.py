@@ -69,6 +69,10 @@ def format_queue_post(messages, target_username):
     match = BOT_LINK.fullmatch(url)
     if not match or match.group(1).casefold() != target_username.casefold():
         raise CopyError("The link does not belong to the selected file bot.")
+    return format_post_link(messages, link_index, url)
+
+
+def format_post_link(messages, link_index, url):
     text = PREFIX + url
     entities = [
         MessageEntity(type=enums.MessageEntityType.BLOCKQUOTE, offset=0, length=_length(text)),

@@ -239,27 +239,6 @@ class QueueCaptionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('reply_markup', kwargs)
         self.assertIn('original text', post.caption)
 
-    async def test_batch_mode_skips_text_without_bot_link(self):
-        self.settings()
-        uid = 3
-        sender, source = NS(send_message=AsyncMock()), Source()
-        post = message()
-        post.text = 'original plain text'
-        self.batch.Z[uid] = {'step': 'count', 'cid': -10055, 'sid': 1, 'lt': 'private'}
-        self.batch.UB[uid] = sender
-        self.batch.get_uclient = AsyncMock(return_value=source)
-        self.batch.get_msg = AsyncMock(return_value=post)
-        self.batch.add_active_batch = AsyncMock()
-        self.batch.update_batch_progress = AsyncMock()
-        self.batch.remove_active_batch = AsyncMock()
-        self.batch.should_cancel = lambda uid: False
-        status = NS(id=7, edit=AsyncMock())
-        request = NS(chat=NS(id=uid), reply_text=AsyncMock(return_value=status))
-        with patch.object(self.batch.asyncio, 'sleep', new=AsyncMock()):
-            await self.batch.run_batch(None, request, uid, 1)
-        sender.send_message.assert_not_awaited()
-        self.assertIn('Success: 0/1; Skipped: 1', request.reply_text.await_args.args[0])
-
     async def test_single_mode_converts_only_first_link(self):
         self.settings()
         post = message(video=media(duration=12, width=100, height=200, supports_streaming=True))
@@ -284,31 +263,6 @@ class QueueCaptionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, 'Skipped.')
         sender.send_photo.assert_not_awaited()
 
-    async def test_batch_skips_a_no_link_album_once_and_counts_each_post(self):
-        self.settings()
-        uid = 3
-        first, second = message(10, photo=media()), message(11, photo=media())
-        first.media_group_id = second.media_group_id = 'album'
-        first.caption, second.caption = 'no bot link', 'other text'
-        source = Source([first, second])
-        source.get_messages = AsyncMock(wraps=source.get_messages)
-        sender = NS(send_media_group=AsyncMock())
-        self.batch.Z[uid] = {'step': 'count', 'cid': -10055, 'sid': 10, 'lt': 'private'}
-        self.batch.UB[uid] = sender
-        self.batch.get_uclient = AsyncMock(return_value=source)
-        self.batch.get_msg = AsyncMock(side_effect=lambda c, u, i, mid, lt: {10: first, 11: second}[mid])
-        self.batch.add_active_batch = AsyncMock()
-        self.batch.update_batch_progress = AsyncMock()
-        self.batch.remove_active_batch = AsyncMock()
-        self.batch.should_cancel = lambda uid: False
-        status = NS(id=7, edit=AsyncMock())
-        request = NS(chat=NS(id=uid), reply_text=AsyncMock(return_value=status))
-        with patch.object(self.batch.asyncio, 'sleep', new=AsyncMock()):
-            await self.batch.run_batch(None, request, uid, 2)
-        source.get_messages.assert_awaited_once()
-        self.batch.get_msg.assert_awaited_once()
-        sender.send_media_group.assert_not_awaited()
-        self.assertIn('Success: 0/2; Skipped: 2', request.reply_text.await_args.args[0])
 
 
 if __name__ == '__main__':

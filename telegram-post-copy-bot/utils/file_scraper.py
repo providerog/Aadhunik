@@ -65,7 +65,8 @@ async def _candidates(source, peer_id, start_id):
                     raise CopyError("Telegram paid media cannot currently be copied faithfully.")
                 if media_type(item):
                     reply_to = getattr(item, "reply_to_message_id", None)
-                    if reply_to is not None and reply_to != start_id:
+                    if (getattr(item, "reply_to_chat_id", None) not in (None, peer_id) or
+                            (reply_to is not None and reply_to != start_id)):
                         raise CopyError("A source file is linked to another request. Retry after the conversation is quiet.")
                     found.append(item)
     except RPCError as exc:
@@ -105,7 +106,8 @@ def _fingerprint(item):
 
 
 def _provenance(item):
-    return (getattr(item, "reply_to_message_id", None), getattr(item, "media_group_id", None))
+    return (getattr(item, "reply_to_message_id", None), getattr(item, "media_group_id", None),
+            getattr(item, "reply_to_chat_id", None))
 
 
 async def _confirm_messages(source, peer_id, selected):
@@ -203,7 +205,7 @@ async def _store(source, channel_id, selected, cancelled=None, *, download_clien
     return stored
 
 
-def _require_request_match(items, request_id):
+def _require_request_match(items, request_id, *, offer_forward=True):
     # A Telegram album is scoped to this source chat. An explicitly linked
     # album item also identifies its otherwise unlinked siblings.
     anchored_groups = {getattr(item, "media_group_id", None) for item in items
@@ -220,14 +222,15 @@ def _require_request_match(items, request_id):
         channel_origin = sum(getattr(origin, "type", None) == enums.MessageOriginType.CHANNEL and
                              bool(getattr(getattr(origin, "chat", None), "id", None)) and
                              bool(getattr(origin, "message_id", None)) for origin in origins)
+        hint = (" If the exact file can be forwarded, send it here, run /single, and reply to it with the post link."
+                if offer_forward else "")
         raise CopyError(f"Source bot did not link every file to this request. No post was published. "
                         f"Diagnostic: files={len(items)}, direct={direct}, grouped={grouped}, "
                         f"anchored_albums={len(anchored_groups)}, unverified={len(unverified)}, "
-                        f"forwarded={forwarded}, channel_origin={channel_origin}. "
-                        "If the exact file can be forwarded, send it here, run /single, and reply to it with the post link.")
+                        f"forwarded={forwarded}, channel_origin={channel_origin}.{hint}")
 
 
-async def _verify_delivery(source, account_id, target_id, channel_id, link, stored, cancelled):
+async def _verify_delivery(source, account_id, target_id, channel_id, link, stored, cancelled, *, strict=False):
     """Check what the target bot actually serves before publishing a new link."""
     payload = BOT_LINK.fullmatch(link).group(2)
 
@@ -248,6 +251,13 @@ async def _verify_delivery(source, account_id, target_id, channel_id, link, stor
             _check_cancel(cancelled)
             raise CopyError("Could not verify the new link in the target FileBot. Check its access requirements "
                             f"and DB channel {channel_id}. No post was published; uploaded files may remain.") from exc
+        if strict:
+            try:
+                _require_request_match(delivered, request.id, offer_forward=False)
+                delivered = await _confirm_messages(source, target_id, delivered)
+            except CopyError as exc:
+                raise CopyError(f"Could not verify the new link: target FileBot response did not match the "
+                                f"verification request. {exc}") from exc
         if [delivery_key(message) for message in delivered] != expected:
             raise CopyError(f"The target FileBot returned different files. Check its DB channel {channel_id}. "
                             "No post was published; uploaded files may remain.")

@@ -67,7 +67,13 @@ Bot current request ke reply wali files automatic select karta hai. Usi source a
 
 <!-- coderabbit-ai-generated-section:v1:480f4b95e53098aa3a29e938539ffc830094c91d913ae120161c290fb5b78511 -->
 
-/single, /batch aur /queue mein media rakha jata hai. Caption mein sirf “Here is your link🖇️:” aur pehla bot link quote mein aata hai; extra text aur buttons hatte hain. Bina bot link wali post skip hoti hai.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:663bcf87bf287f9c01027b9c37ca2f4d60ee60ebcdf2af5f791e4bb792645c4c -->
+
+Copy mein media aur quoted FileBot link rakhe jaate hain; extra text aur buttons hatte hain. /single aur /queue bina bot link wali post skip karte hain. /batch original post ki media aur current request se verified source-bot files ko ek link mein rakhta hai. Agar post mein media hai aur bot link nahi hai, /batch usi media ka link banata hai.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
