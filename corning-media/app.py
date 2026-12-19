@@ -11,7 +11,9 @@ from types import SimpleNamespace
 from pyrogram import Client, enums, errors, filters, idle, types
 
 from mapping import Invalid, require
+from media_transfer import clear_interrupted_downloads
 from queue_store import ACTIVE, Store
+from user_session import UserSession
 from worker import Worker, summary
 
 
@@ -101,7 +103,7 @@ def command(store, cfg, text, resolved_bot=None):
     require(args, "send private post links")
     cmd = args.pop(0).lower()
     if cmd == "/start":
-        return "/settings • /source • /destination • /position • /filebot • /queue • /preview"
+        return "/login • /settings • /source • /destination • /position • /filebot • /queue • /preview"
     if cmd == "/settings":
         return (
             f"Sources: {', '.join(map(str, sorted(cfg.sources))) or 'not set'}\n"
@@ -289,7 +291,14 @@ async def main():
         parse_mode=enums.ParseMode.DISABLED,
         sleep_threshold=0,
     )
-    worker = Worker(client, store, cfg)
+    session_directory = path / "user-session"
+    session_directory.mkdir(mode=0o700, exist_ok=True)
+    session_directory.chmod(0o700)
+    clear_interrupted_downloads(session_directory)
+    user_session = UserSession(
+        session_directory, int(os.environ["API_ID"]), os.environ["API_HASH"]
+    )
+    worker = Worker(client, store, cfg, user_session)
     operation_lock = asyncio.Lock()
 
     async def notify(text):
@@ -319,6 +328,31 @@ async def main():
             async with operation_lock:
                 resolved_bot = None
                 parts = m.text.split()
+                if parts == ["/login", "cancel"]:
+                    if user_session.stage:
+                        await user_session.close()
+                        response = "Login cancelled."
+                    else:
+                        response = "No login in progress."
+                elif user_session.stage:
+                    try:
+                        deleted = await m.delete()
+                        require(deleted, "Login message was not deleted")
+                    except Exception:  # noqa: BLE001 - fail closed if a credential cannot be deleted
+                        await user_session.close()
+                        raise Invalid(
+                            "Could not delete the login message; login cancelled. Delete it manually."
+                        )
+                    response = await user_session.reply(m.text)
+                elif parts == ["/login"]:
+                    response = await user_session.begin()
+                elif parts == ["/logout"]:
+                    response = await user_session.logout()
+                else:
+                    response = None
+                if response is not None:
+                    await notify(response)
+                    return
                 if len(parts) == 4 and parts[:2] == ["/filebot", "add"]:
                     bot = await client.get_users(parts[2])
                     require(
@@ -341,16 +375,15 @@ async def main():
                         channel = int(parts[2])
                     except ValueError:
                         raise Invalid("invalid channel ID")
-                    chat = await client.get_chat(channel)
-                    require(
-                        chat.type == enums.ChatType.CHANNEL and chat.id == channel,
-                        "expected channel",
-                    )
                     if parts[0] == "/source":
+                        await worker.check_source(channel)
+                    else:
+                        chat = await client.get_chat(channel)
                         require(
-                            not chat.has_protected_content, "protected source channel"
+                            chat.type == enums.ChatType.CHANNEL and chat.id == channel,
+                            "expected channel",
                         )
-                    await worker.admin(channel, "me", parts[0] == "/destination")
+                        await worker.admin(channel, "me")
                 response = command(store, cfg, m.text, resolved_bot)
         except Invalid as e:
             response = str(e)
@@ -395,6 +428,12 @@ async def main():
                 f"@{client.me.username}" if client.me.username else "bot account",
                 flush=True,
             )
+            async with operation_lock:
+                try:
+                    await asyncio.wait_for(user_session.restore(), timeout=15)
+                except TimeoutError:
+                    await user_session.close()
+                    print("User session restore timed out; use /login", flush=True)
             tasks = [asyncio.create_task(fn()) for fn in (loop, health, idle)]
             done, pending = await asyncio.wait(
                 tasks, return_when=asyncio.FIRST_COMPLETED
@@ -405,8 +444,11 @@ async def main():
             for task in done:
                 task.result()
     finally:
-        store.sql.close()
-        lock.close()
+        try:
+            await user_session.close()
+        finally:
+            store.sql.close()
+            lock.close()
 
 
 if __name__ == "__main__":

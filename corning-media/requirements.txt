@@ -1,1 +1,2 @@
 pyrofork==2.3.69
+cryptography==46.0.7

@@ -1,11 +1,50 @@
 import asyncio
+import tempfile
+
 from pyrogram import enums, errors
-from mapping import Invalid, require, fingerprint, identity, link_for, send
+
+from mapping import Invalid, fingerprint, identity, link_for, require, send
+from media_transfer import download, temp_prefix, upload, verify_hashes
+from source_reader import SourceReader
 
 
 class Worker:
-    def __init__(self, client, store, config):
+    def __init__(self, client, store, config, user_session=None):
         self.tg, self.store, self.cfg = client, store, config
+        self.user_session = user_session
+
+    def source_client(self):
+        client = self.user_session.client if self.user_session else None
+        return client if client and client.is_initialized else self.tg
+
+    async def check_source(self, channel):
+        source = self.source_client()
+        if source is not self.tg:
+            return await SourceReader(source).resolve(channel)
+        try:
+            chat = await self.tg.get_chat(channel)
+            require(
+                chat.id == channel and chat.type == enums.ChatType.CHANNEL,
+                "expected source channel",
+            )
+            require(not chat.has_protected_content, "protected channel")
+            try:
+                await self.admin(channel, "me", False)
+            except Invalid as exc:
+                raise Invalid(
+                    "Source inaccessible to bot. Connect your user account with /login."
+                ) from exc
+            return chat
+        except (
+            errors.ChannelPrivate,
+            errors.ChannelInvalid,
+            errors.PeerIdInvalid,
+            errors.UserNotParticipant,
+            errors.Forbidden,
+        ) as exc:
+            raise Invalid(
+                "Source inaccessible to bot. Connect your user account with /login."
+            ) from exc
 
     async def admin(self, chat, user, write=True):
         member = await self.tg.get_chat_member(chat, user)
@@ -24,15 +63,16 @@ class Worker:
         require(
             self.cfg.bindings.get(j["bot"]) == [j["uid"], j["db"]], "untrusted database"
         )
-        for cid in (j["src"], j["db"], j["dest"]):
+        await self.check_source(j["src"])
+        for cid in (j["db"], j["dest"]):
             chat = await self.tg.get_chat(cid)
             require(
                 chat.id == cid and chat.type == enums.ChatType.CHANNEL,
                 "expected channel",
             )
-            if cid != j["dest"]:
+            if cid == j["db"]:
                 require(not chat.has_protected_content, "protected channel")
-            await self.admin(cid, "me", cid != j["src"])
+            await self.admin(cid, "me")
         bot = await self.admin(j["db"], j["uid"])
         require(
             bot.is_bot
@@ -42,14 +82,37 @@ class Worker:
         )
 
     async def source(self, j):
-        first = await self.tg.get_messages(j["src"], j["mid"], replies=0)
+        source = self.source_client()
+        try:
+            first = await source.get_messages(j["src"], j["mid"], replies=0)
+        except (
+            errors.AuthKeyUnregistered,
+            errors.SessionRevoked,
+            errors.SessionExpired,
+        ) as exc:
+            raise Invalid("User session expired; use /logout then /login") from exc
+        except (errors.FloodWait, errors.InternalServerError):
+            raise
+        except errors.RPCError as exc:
+            raise Invalid("Logged-in account cannot read the source post") from exc
         identity([first], j["src"])
         require(first.id == j["mid"])
         items = [first]
         if first.media_group_id:
-            items = sorted(
-                await self.tg.get_media_group(j["src"], first.id), key=lambda m: m.id
-            )
+            try:
+                items = sorted(
+                    await source.get_media_group(j["src"], first.id), key=lambda m: m.id
+                )
+            except (
+                errors.AuthKeyUnregistered,
+                errors.SessionRevoked,
+                errors.SessionExpired,
+            ) as exc:
+                raise Invalid("User session expired; use /logout then /login") from exc
+            except (errors.FloodWait, errors.InternalServerError):
+                raise
+            except errors.RPCError as exc:
+                raise Invalid("Logged-in account cannot read the source album") from exc
             require(
                 2 <= len(items) <= 10
                 and all(m.media_group_id == first.media_group_id for m in items),
@@ -74,17 +137,27 @@ class Worker:
         j.update(members=members, digest=digest)
         return items
 
-    async def write(self, j, items, publish=False):
+    async def write(self, j, items, publish=False, media_messages=None):
         field, chat = ("published", j["dest"]) if publish else ("uploads", j["db"])
         self.store.save(j, "Publishing" if publish else "Uploading")
         try:
             sent = await send(
-                self.tg, chat, items, j["link"] if publish else "", j["position"]
+                self.tg,
+                chat,
+                items,
+                j["link"] if publish else "",
+                j["position"],
+                media_messages=media_messages,
             )
         except (Invalid, errors.FloodWait, errors.BadRequest, errors.Forbidden):
             self.store.save(j, "Processing", "send rejected")
             raise
-        require(identity(sent, chat) == identity(items, j["src"]))
+        expected = (
+            identity(media_messages, j["db"])
+            if media_messages is not None
+            else identity(items, j["src"])
+        )
+        require(identity(sent, chat) == expected)
         ids = [m.id for m in sent]
         require(ids == sorted(set(ids)) and min(ids) > 0)
         j[field] = ids
@@ -92,29 +165,73 @@ class Worker:
             j, "Published" if publish else "Processing", uploaded=not publish
         )
 
+    async def upload_from_user(self, j, items):
+        require(self.source_client() is not self.tg, "User account is not connected")
+        prefix = temp_prefix(getattr(self.user_session, "directory", None))
+        with tempfile.TemporaryDirectory(prefix=prefix + "transfer-") as directory:
+            paths, hashes = await download(
+                self.source_client(), items, directory, "source"
+            )
+            j["transfer_hashes"] = hashes
+            self.store.save(j, "Uploading")
+            try:
+                sent = await upload(self.tg, j["db"], items, paths)
+            except (Invalid, errors.FloodWait, errors.BadRequest, errors.Forbidden):
+                j.pop("transfer_hashes", None)
+                self.store.save(j, "Processing", "upload rejected")
+                raise
+            uploaded_identity = identity(sent, j["db"])
+            require(
+                len(uploaded_identity) == len(items)
+                and [item[0] for item in uploaded_identity]
+                == [item[0] for item in identity(items, j["src"])],
+                "uploaded media type mismatch",
+            )
+            ids = [message.id for message in sent]
+            require(ids == sorted(set(ids)) and min(ids) > 0, "invalid uploaded IDs")
+            j["uploads"] = ids
+            j["uploaded_identity"] = uploaded_identity
+            self.store.save(j, "Processing", uploaded=True)
+
     async def step(self, j):
         await self.check(j)
         items = await self.source(j)
         if not j["uploads"]:
             require(not j["link"] and not j.get("approved"))
-            await self.write(j, items)
+            j.pop("transfer_hashes", None)
+            j.pop("uploaded_identity", None)
+            try:
+                await self.write(j, items)
+            except errors.BadRequest:
+                if self.source_client() is self.tg:
+                    raise
+                await self.upload_from_user(j, items)
         self.store.receipt(j)
         ids = j["uploads"]
         stored = await self.tg.get_messages(j["db"], ids, replies=0)
-        require(
-            [m.id for m in stored] == ids
-            and identity(stored, j["db"]) == identity(items, j["src"])
-        )
+        require([m.id for m in stored] == ids)
+        if j.get("transfer_hashes") is not None:
+            require(identity(stored, j["db"]) == j.get("uploaded_identity"))
+            await verify_hashes(
+                self.tg,
+                stored,
+                j["transfer_hashes"],
+                temp_prefix(getattr(self.user_session, "directory", None)),
+            )
+        else:
+            require(identity(stored, j["db"]) == identity(items, j["src"]))
         token, url = link_for(j["bot"], j["db"], ids)
         if j["link"]:
             require((token, url) == (j["token"], j["link"]))
         else:
             j.update(token=token, link=url)
         if j.get("approved"):
-            await self.write(j, items, True)
+            await self.write(j, items, True, media_messages=stored)
             return
         self.store.save(j, "Processing")
-        await send(self.tg, self.cfg.owner, items, url, j["position"])
+        await send(
+            self.tg, self.cfg.owner, items, url, j["position"], media_messages=stored
+        )
         self.store.save(j, "Link generated")
 
     async def run_job(self, j):
@@ -123,7 +240,7 @@ class Worker:
             try:
                 await self.step(j)
                 break
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - keep queue alive and sanitize errors
                 reason = str(exc) if isinstance(exc, Invalid) else type(exc).__name__
                 if j["status"] in ("Uploading", "Publishing"):
                     self.store.save(j, "Uncertain", j["status"] + ": " + reason)

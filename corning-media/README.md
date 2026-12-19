@@ -2,7 +2,13 @@
 
 # Corning Media Automation
 
-One private Telegram controller for an owner and several **already deployed** Corning bots. Each post requires approval. Use only source channels where you have permission to redistribute the selected posts, including via a Corning public link. This project needs no user session.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d32de6810ab9039fc0b54a7fd358bcd4f1c22cec01ae5293f5aee7f0e7601ad2 -->
+
+One private Telegram controller for an owner and several **already deployed** Corning bots. Each post requires approval. Use only source channels where you have permission to redistribute the selected posts, including via a Corning public link. A Telegram user session can read a joined source where the bot is not an administrator.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -11,7 +17,13 @@ One private Telegram controller for an owner and several **already deployed** Co
 ## Prepare Telegram
 
 1. Create a separate automation bot with @BotFather. Get API ID and hash from my.telegram.org. Start a private conversation with the controller and record your numeric Telegram user ID.
-2. Make the controller an administrator in each authorized source and grant it Post Messages on each database and destination channel. Keep sources and databases unprotected. Use different channels for each role.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:2e7f1caeb807e89dca91099b58ea4a9225e16324bac4b8396c06e23ca72e7ecf -->
+
+2. For a source where the bot is not an administrator, connect a Telegram user account that is already a member and can read the source. Grant the controller bot administrator and Post Messages rights on each database and destination channel. Sources and databases must be unprotected. Use different channels for each role.
+
+<!-- /coderabbit-ai-generated:v1 -->
 3. For each running Corning bot verify its actual `CHANNEL_ID` and username. Make that bot an administrator with posting rights on its own database. Restrict database writes and edits to trusted operators. Changing its database changes the meaning of old links.
 4. Put only `API_ID`, `API_HASH`, the controller's `BOT_TOKEN`, and `OWNER_ID` in `.env`. For a private GitHub repository, also provide an optional read-only `GITHUB_TOKEN` for the updater. Add sources, destination, bots and position through the private Telegram chat. The bot/database pairing is trusted owner input: admin membership cannot prove another process's `CHANNEL_ID`. Use staging channels first.
 
@@ -76,8 +88,13 @@ Save nano with Ctrl+O, Enter, Ctrl+X. No inbound application ports required. Re-
 
 In the controller bot's private chat, signed in as the configured owner:
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:24c0ff37235cf9515f373b66a8e350ca8b0536daa49b84f57e5d3db629c76373 -->
+
 ```text
 /start
+/login
 /settings
 /source add -1001234567890
 /destination set -1001234567891
@@ -89,7 +106,19 @@ https://t.me/c/1234567890/42
 /confirm 1
 ```
 
-`/source remove ID` removes an authorized source. `/position before` places the link first. The controller validates admin permissions when adding a channel or bot and rechecks them before processing. Verify that each Corning deployment actually uses the database supplied in `/filebot add`: this is trusted owner input. Existing bot usernames cannot be rebound to a different database because their previous links depend on that pairing. Settings are saved in SQLite.
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:666e67a1acd66a762383636840ba6e9db3b18070f9982af41ac3b0fbc283d6f7 -->
+
+Use `/login` in the owner-only private bot chat to connect the Telegram user account, then follow the prompts. `/login cancel` cancels an unfinished login; `/logout` removes the connected session. The account must already be a member of the source. `/source add ID` checks that account's exact channel ID, membership, read access and content protection; it does not require source admin rights. If no user is connected, the existing bot-admin source flow remains available. Adding a source means you assert permission to republish its content.
+
+The old Save bot's login is not automatically shared with this bot: connect the same account here once. Bot chats are not end-to-end encrypted. Enter phone, login code and any two-step password only in your own trusted bot, never in a support chat. The bot attempts to delete each credential message before processing it and aborts if deletion fails; this does not guarantee deletion from copies or backups. The user session is encrypted in the persistent volume using a key derived from `API_HASH`; changing that value requires logging in again. Back up the volume securely.
+
+`/source remove ID` removes an authorized source. `/position before` places the link first. The controller bot validates database and destination admin permissions independently and rechecks them before processing. Verify that each Corning deployment actually uses the database supplied in `/filebot add`: this is trusted owner input. Existing bot usernames cannot be rebound to a different database because their previous links depend on that pairing. Settings are saved in SQLite.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Submit 1–50 whitespace-separated private post links. One album member selects the group. Each post waits for approval. **Open the preview link and check its contents before confirming.** `/preview` resends it. `/confirm ID` approves the matching job.
 
@@ -134,10 +163,28 @@ If the updater, network, credentials or Docker daemon are unavailable, VPS acces
 ## Architecture and compatibility
 
 - [Corning 8f110dc](https://github.com/providerog/Corning/tree/8f110dc0bf4eb897e1faf7505bd6414f4a909a82): plugins/link_generator.py, helper_func.py and plugins/start.py implement public links. mapping.py implements that format locally: URL-safe unpadded base64 of get- followed by message ID times absolute database ID, with an optional second endpoint. The encoded payload is the Corning file ID. Ranges must be contiguous and fit 64 characters. Existing Corning access gates still apply. No bot-to-bot chat is needed.
-- [Save v3 9c208ed](https://github.com/devgaganin/Save-Restricted-Content-Bot-v3/tree/9c208ed8f184511a8d6de2c716952fadb8cfc5e6): shared_client.py and plugins/batch.py use multiple clients, JSON batch progress and direct sends. This independent implementation adopts sequential processing and Telegram file reuse with one Pyrofork bot. No login, download fallback or protection bypass.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:2db95deb922f25ad93a83cdafd292a8674ea2f69627a1779f488f81b84ea7582 -->
+
+- [Save v3 9c208ed](https://github.com/devgaganin/Save-Restricted-Content-Bot-v3/tree/9c208ed8f184511a8d6de2c716952fadb8cfc5e6): shared_client.py, plugins/login.py and plugins/batch.py use a user account and bot clients. This independent implementation supports owner-only user login, sequential processing and a verified transfer fallback. It never processes content-protected sources or posts.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - app.py accepts incoming owner DMs only. queue_store.py stores settings, job snapshots, upload receipts and events. Each job binds source, album members, numeric bot ID, username, database, destination and link position at submission or first read. The jobs.data JSON includes uploads, token, link and published IDs. Duplicate detection is per source member and destination.
-- worker.py checks current channel rights and binding, snapshots the source, sends cached media, validates returned channel and ordered file identities, records IDs, then reads those exact IDs back. Approval repeats verification and recomputes the link. No search for the newest file. Telegram does not offer an atomic lock across channels: later database edits, username transfers or incorrect external configuration cannot be ruled out by this worker.
-- Videos, photos, documents, audio and GIF animations reuse existing files without transcoding. Albums use Telegram media groups. Caption entities retain UTF-16 offsets; the link goes on the first caption or first item. Single posts retain HTTP(S) URL buttons only. Telegram can normalize whitespace and restrict metadata. Callbacks and album keyboards are omitted.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e1326817d7e8c85ddcb56df3bf68a914fb5b4f5dddaa1560897ae29baaa85574 -->
+
+- worker.py reads the exact configured source through the logged-in user when available and checks database/destination access through the bot. It snapshots the source and first attempts cached media reuse. If Telegram rejects a cross-account reference, it downloads unprotected media through the user session, uploads it through the bot and verifies each database file against the source bytes before link generation and before publication. Upload IDs, source hashes and identities are bound to the job receipt. Approval repeats verification and recomputes the link. Telegram does not offer an atomic lock across channels: later database edits, username transfers or incorrect external configuration cannot be ruled out.
+
+<!-- /coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9d4f24d30a5ddaf8c3253b556fc28a0c9cc7aaf753b88a988d085aa6ae68c816 -->
+
+- Videos, photos, documents, audio and GIF animations use cached media when Telegram accepts the original reference. Albums preserve source order. When upload fallback is needed, Telegram may transform an image; if the database bytes do not exactly match, the job fails rather than publishing an unverified link. Temporary downloads are private and cleaned after use or restart. Caption entities retain UTF-16 offsets; the link goes on the first caption or first item. Single posts retain HTTP(S) URL buttons only. Callbacks and album keyboards are omitted.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - Processing resumes after restart. Interrupted Uploading or Publishing becomes Uncertain. Safe temporary errors retry up to three times with backoff or FloodWait. Ambiguous sends require inspection. SQLite events persist status changes and sanitized errors.
 
 <!-- coderabbit-ai-generated:v1 -->
@@ -166,7 +213,19 @@ A reply error is logged by exception type only. Never share bot tokens, API hash
 
 <!-- coderabbit-ai-generated-section:v1:c56f0168eda82c832d731ec4232b8433b076c18767bebf6b69c1f5c24aa5946e -->
 
-Run `python -m pip install -r requirements.txt` and `python -m unittest -v` in a Python 3.13+ virtual environment. Eighteen tests passed using synthetic Telegram responses and a disposable Git repository, covering configuration persistence, route conflicts, ordered queue processing, mapping rechecks, album handling, update requests and recovery. A Docker Compose test replaced both the updater and a healthy synthetic automation service from a local test repository; it did not connect to Telegram.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:84a0ed45448183985ca24c0176ada8d1b61f2154e2fa916a9aaffd38429cd645 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:cc48cdb77dbc95b73f501a65426e5e34d3a33728993c5ef078ee7d589f169ce6 -->
+
+Run `python -m pip install -r requirements.txt` and `python -m unittest -v` in a Python 3.13+ virtual environment. Thirty-three tests passed with synthetic Telegram responses and a disposable Git repository, covering user-session login and restoration, source membership and protection, ordered albums, media mismatch blocking, queue and update recovery. A Docker Compose test replaced both the updater and a healthy synthetic service; it did not connect to Telegram.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

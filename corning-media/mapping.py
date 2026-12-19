@@ -29,12 +29,12 @@ def link_for(bot, db, ids):
     return token, f"https://t.me/{bot}?start={token}"
 
 
-ALBUM = dict(
-    video=types.InputMediaVideo,
-    photo=types.InputMediaPhoto,
-    document=types.InputMediaDocument,
-    audio=types.InputMediaAudio,
-)
+ALBUM = {
+    "video": types.InputMediaVideo,
+    "photo": types.InputMediaPhoto,
+    "document": types.InputMediaDocument,
+    "audio": types.InputMediaAudio,
+}
 
 
 def media(m):
@@ -108,16 +108,22 @@ def caption(m, link, position):
     require(
         len(text.encode("utf-16-le")) <= 2048, "caption too long; original retained"
     )
-    return dict(
-        caption=text, caption_entities=entities, parse_mode=enums.ParseMode.DISABLED
-    )
+    return {
+        "caption": text,
+        "caption_entities": entities,
+        "parse_mode": enums.ParseMode.DISABLED,
+    }
 
 
-async def send(client, chat, messages, link="", position="after"):
+async def send(client, chat, messages, link="", position="after", media_messages=None):
+    media_messages = messages if media_messages is None else media_messages
+    require(len(media_messages) == len(messages), "media count mismatch")
     index = next((i for i, m in enumerate(messages) if m.caption), 0)
     parts = []
     for i, m in enumerate(messages):
-        kind, item = media(m)
+        kind, _ = media(m)
+        stored_kind, item = media(media_messages[i])
+        require(kind == stored_kind, "media type mismatch")
         fields = caption(m, link if i == index else "", position)
         if len(messages) == 1:
             return [

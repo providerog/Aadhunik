@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import sqlite3
@@ -82,13 +83,21 @@ class Store:
         j.update(status=status, reason=reason)
 
     def receipt(self, j, *, record=False):
+        digest = j["digest"]
+        if j.get("transfer_hashes") is not None:
+            digest = hashlib.sha256(
+                json.dumps(
+                    [digest, j["transfer_hashes"], j.get("uploaded_identity")],
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest()
         values = (
             j["id"],
             j["bot"],
             j["uid"],
             j["db"],
             json.dumps(j["uploads"]),
-            j["digest"],
+            digest,
         )
         if record:
             self.sql.execute("INSERT INTO receipts VALUES (?,?,?,?,?,?)", values)
