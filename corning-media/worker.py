@@ -1,5 +1,7 @@
 import asyncio
 import tempfile
+import traceback
+from pathlib import Path
 
 from pyrogram import enums, errors
 
@@ -256,6 +258,46 @@ class Worker:
         )
         self.store.save(j, "Link generated")
 
+    async def recover_upload(self, j, ids):
+        require(
+            j["status"] == "Uncertain" and not j["uploads"] and not j["link"]
+            and not j.get("approved") and j.get("digest"),
+            "Only an unverified database upload can be recovered this way",
+        )
+        # Validate the exact Corning range before even fetching candidate messages.
+        link_for(j["bot"], j["db"], ids)
+        await self.check(j)
+        items = await self.source(j)
+        require(len(ids) == len(items), "DB message count must match the source post")
+        stored = await self.tg.get_messages(j["db"], ids, replies=0)
+        require([m.id for m in stored] == ids, "DB message IDs mismatch")
+        actual = identity(stored, j["db"])
+        groups = {m.media_group_id for m in stored}
+        require(
+            len(groups) == 1 and ((None in groups) == (len(ids) == 1)),
+            "DB album membership mismatch",
+        )
+        require(
+            [str(m.caption or "") for m in stored] == [str(m.caption or "") for m in items],
+            "DB captions differ from the source",
+        )
+        self.store.check_recovery(
+            j, ids, [int(m.date.timestamp()) if m.date else None for m in stored]
+        )
+        expected = identity(items, j["src"], allow_protected=self.source_client() is not self.tg)
+        if j.get("transfer_hashes") is not None:
+            require([x[0] for x in actual] == [x[0] for x in expected], "DB media type mismatch")
+            await verify_hashes(
+                self.tg, stored, j["transfer_hashes"],
+                temp_prefix(getattr(self.user_session, "directory", None)),
+            )
+            j["uploaded_identity"] = actual
+        else:
+            require(actual == expected, "DB media identity mismatch")
+        j["uploads"] = ids
+        self.store.save(j, "Queued", "Verified DB upload; preparing preview", uploaded=True)
+        return summary(j)
+
     async def run_job(self, j):
         self.store.save(j, "Processing")
         for attempt in range(4):
@@ -264,6 +306,9 @@ class Worker:
                 break
             except Exception as exc:  # noqa: BLE001 - keep queue alive and sanitize errors
                 reason = str(exc) if isinstance(exc, Invalid) else type(exc).__name__
+                if isinstance(exc, TypeError):
+                    frame = traceback.extract_tb(exc.__traceback__)[-1]
+                    reason += f" ({Path(frame.filename).name}:{frame.lineno}, {frame.name})"
                 if j["status"] in ("Uploading", "Publishing"):
                     self.store.save(j, "Uncertain", j["status"] + ": " + reason)
                     break

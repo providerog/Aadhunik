@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as Obj
 from unittest.mock import patch
@@ -204,6 +205,50 @@ class UserSourceFlow(unittest.IsolatedAsyncioTestCase):
         self.assertIn("differs from source", await self.worker.tick())
         self.assertEqual(self.bot.destinations, [])
         self.assertEqual(self.bot.uploads, 1)
+
+    async def uncertain_upload(self):
+        async def posted_then_failed(chat, path, caption, **kwargs):
+            stored = await send_document(chat, path, caption, **kwargs)
+            stored.date = datetime.now(timezone.utc)
+            raise TypeError("private exception text")
+
+        send_document = self.bot.send_document
+        self.store.enqueue([URL], self.cfg)
+        with patch.object(self.bot, "send_document", posted_then_failed):
+            summary = await self.worker.tick()
+        self.assertIn("Uncertain", summary)
+        self.assertIn("posted_then_failed", summary)
+        self.assertNotIn("private exception text", summary)
+        self.assertEqual(self.bot.destinations, [])
+        return self.store.job(1)
+
+    async def test_recover_verified_upload_after_send_response_error(self):
+        job = await self.uncertain_upload()
+        await self.worker.recover_upload(job, [101])
+        self.assertIn("Link generated", await self.worker.tick())
+        self.assertEqual(self.bot.destinations, [])
+        job = self.store.job(1)
+        job["approved"] = True
+        self.store.save(job, "Queued")
+        self.assertIn("Published", await self.worker.tick())
+        self.assertEqual(self.bot.uploads, 1)
+        self.assertEqual(self.bot.destinations, ["bot-file"])
+
+    async def test_recovery_rejects_old_or_wrong_db_file(self):
+        job = await self.uncertain_upload()
+        stored = self.bot.messages[101]
+        date = stored.date
+        stored.date -= timedelta(days=1)
+        with self.assertRaisesRegex(Invalid, "outside this job"):
+            await self.worker.recover_upload(job, [101])
+        stored.date = date
+        self.bot.tamper = True
+        with self.assertRaisesRegex(Invalid, "differs from source"):
+            await self.worker.recover_upload(job, [101])
+        job = self.store.job(1)
+        self.assertEqual(job["status"], "Uncertain")
+        self.assertEqual(job["uploads"], [])
+        self.assertIsNone(job["link"])
 
     async def test_source_change_after_preview_blocks_publication(self):
         self.store.enqueue([URL], self.cfg)

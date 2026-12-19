@@ -106,6 +106,26 @@ class Store:
         ).fetchone()
         require(row == values, "upload receipt mismatch")
 
+    def check_recovery(self, j, ids, dates):
+        events = self.sql.execute(
+            """SELECT status, unixepoch(at) FROM events
+               WHERE job=? AND status IN ('Uploading','Uncertain')
+               ORDER BY rowid DESC LIMIT 2""",
+            (j["id"],),
+        ).fetchall()
+        require(
+            len(events) == 2 and [row[0] for row in events] == ["Uncertain", "Uploading"]
+            and all(date is not None and events[1][1] <= date <= events[0][1] for date in dates),
+            "DB messages are outside this job's upload window",
+        )
+        used = self.sql.execute(
+            "SELECT ids FROM receipts WHERE db=?", (j["db"],)
+        )
+        require(
+            not any(set(ids).intersection(json.loads(row[0])) for row in used),
+            "DB messages already belong to an upload receipt",
+        )
+
     def enqueue(self, links, config):
         require(
             config.dest is not None and config.sources,

@@ -278,7 +278,9 @@ def command(store, cfg, text, resolved_bot=None):
             if args[2:] != ["retry"]:
                 return (
                     summary(j)
-                    + "\nInspect DB and destination. Append retry only if not sent, or cancel to close."
+                    + "\nInspect DB and destination. If the DB upload is present, use "
+                    f"/queue resolve {j['id']} upload DB_MESSAGE_ID [DB_MESSAGE_ID ...]."
+                    "\nAppend retry only if not sent, or cancel to close."
                 )
         j["approved"] = False
         store.save(j, "Queued")
@@ -450,7 +452,17 @@ async def main():
                             "expected channel",
                         )
                         await worker.admin(channel, "me")
-                response = command(store, cfg, m.text, resolved_bot)
+                if len(parts) >= 4 and parts[:2] == ["/queue", "resolve"] and parts[3] == "upload":
+                    require(
+                        5 <= len(parts) <= 14
+                        and all(re.fullmatch(r"[1-9][0-9]{0,9}", p) for p in [parts[2], *parts[4:]]),
+                        "Use /queue resolve JOB_ID upload DB_MESSAGE_ID [DB_MESSAGE_ID ...]",
+                    )
+                    ids = [int(p) for p in parts[4:]]
+                    require(all(i < 2**31 for i in ids), "Invalid DB message ID")
+                    response = await worker.recover_upload(store.job(int(parts[2])), ids)
+                else:
+                    response = command(store, cfg, m.text, resolved_bot)
         except Invalid as e:
             response = str(e)
         except Exception as e:  # noqa: BLE001 - report type only; never disclose credentials

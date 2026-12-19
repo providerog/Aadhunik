@@ -139,7 +139,15 @@ Submit 1–50 whitespace-separated private post links. One album member selects 
 - `/filebot list`, `/filebot remove @ExampleBot` and `/filebot off` manage selection. Removal does not cancel existing jobs.
 - `/queue` shows active and problematic jobs; `/queue done` shows recent completed jobs.
 - `/queue pause` stops after the current operation; `/queue resume` continues. `/queue cancel` drops the first waiting job; `/queue discard` drops all waiting jobs.
-- `/queue resolve ID` retries a failed job using its existing receipt and requires fresh confirmation. For an Uncertain job, inspect database and destination history first. Use `/queue resolve ID retry` only after verifying the send did not happen, or `/queue resolve ID cancel` to close it.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:8d997de3b609b62b9abd8eef5ad543d137650d7a720696ec1ace211fabba2943 -->
+
+- `/queue resolve ID` retries a failed job using its existing receipt and requires fresh confirmation.
+- If the database upload is visible and the job is marked **Uncertain** during upload, inspect the actual post in the configured Corning database and enter `/queue resolve ID upload DB_MESSAGE_ID [DB_MESSAGE_ID ...]`. Supply every album message ID in order. The bot checks the job's upload window, channel, captions, album and media before it uses those messages for a new preview. Open the Corning link and verify it before running `/confirm ID`.
+- Use `/queue resolve ID retry` only after verifying the send did not happen, or `/queue resolve ID cancel` to close an uncertain job. Never reuse IDs from the source or destination channel.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - Changing a source, destination, or binding can cause older queued jobs to fail their rechecks. Overlong captions fail instead of being truncated.
 
 ## Update from Telegram
