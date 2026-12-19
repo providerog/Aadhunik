@@ -4,12 +4,14 @@ import logging
 import os
 import re
 import time
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from pyrogram import Client, enums, filters, idle, errors
+from pyrogram import Client, enums, errors, filters, idle, types
+
 from mapping import Invalid, require
-from queue_store import Store, ACTIVE
+from queue_store import ACTIVE, Store
 from worker import Worker, summary
 
 
@@ -22,17 +24,44 @@ def settings():
         "missing credentials",
     )
     bindings = {}
-    for row in os.environ["CORNING_BINDINGS"].split(","):
+    for row in filter(None, os.environ.get("CORNING_BINDINGS", "").split(",")):
         name, uid, db = row.strip().lower().lstrip("@").split(":")
         require(
             re.fullmatch(r"[a-z0-9_]{2,29}bot", name) and name not in bindings,
             "invalid bot",
         )
         bindings[name] = [int(uid), int(db)]
-    sources = set(map(int, os.environ["SOURCE_CHANNELS"].split(",")))
-    dest = int(os.environ["DESTINATION_CHANNEL"])
-    channels = [*sources, dest, *(db for uid, db in bindings.values())]
-    position = os.getenv("LINK_POSITION", "after")
+    sources = set(
+        map(int, filter(None, os.environ.get("SOURCE_CHANNELS", "").split(",")))
+    )
+    dest = (
+        int(os.environ["DESTINATION_CHANNEL"])
+        if os.environ.get("DESTINATION_CHANNEL")
+        else None
+    )
+    cfg = SimpleNamespace(
+        bindings=bindings,
+        sources=sources,
+        dest=dest,
+        position=os.getenv("LINK_POSITION", "after"),
+        owner=int(os.environ["OWNER_ID"]),
+    )
+    validate_routes(cfg)
+    return cfg
+
+
+def validate_routes(cfg):
+    sources, dest, bindings, position = (
+        cfg.sources,
+        cfg.dest,
+        cfg.bindings,
+        cfg.position,
+    )
+    channels = [
+        *sources,
+        *([dest] if dest is not None else []),
+        *(db for uid, db in bindings.values()),
+    ]
     require(
         len(set(channels)) == len(channels) and all(x < -(10**12) for x in channels),
         "channels must be distinct",
@@ -41,21 +70,105 @@ def settings():
         len({uid for uid, db in bindings.values()}) == len(bindings), "duplicate bot id"
     )
     require(position in ("before", "after"), "invalid link position")
-    return SimpleNamespace(
-        bindings=bindings,
-        sources=sources,
-        dest=dest,
-        position=position,
-        owner=int(os.environ["OWNER_ID"]),
-    )
 
 
-def command(store, cfg, text):
+def load_routes(store, cfg):
+    routes = store.get("routes")
+    if routes is not None:
+        cfg.sources = set(routes["sources"])
+        cfg.dest = routes["dest"]
+        cfg.bindings = routes["bindings"]
+        cfg.position = routes["position"]
+        validate_routes(cfg)
+
+
+def set_routes(store, cfg, **changes):
+    routes = {
+        "sources": sorted(cfg.sources),
+        "dest": cfg.dest,
+        "bindings": dict(cfg.bindings),
+        "position": cfg.position,
+    }
+    routes.update(changes)
+    candidate = SimpleNamespace(**routes)
+    validate_routes(candidate)
+    store.set("routes", routes)
+    load_routes(store, cfg)
+
+
+def command(store, cfg, text, resolved_bot=None):
     args = text.split()
     require(args, "send private post links")
     cmd = args.pop(0).lower()
     if cmd == "/start":
-        return "/filebot list • /queue • /preview • send 1–50 private channel links"
+        return "/settings • /source • /destination • /position • /filebot • /queue • /preview"
+    if cmd == "/settings":
+        return (
+            f"Sources: {', '.join(map(str, sorted(cfg.sources))) or 'not set'}\n"
+            f"Destination: {cfg.dest or 'not set'}\nPosition: {cfg.position}\n"
+            + command(store, cfg, "/filebot list")
+            + "\n/source add|remove -100CHANNEL_ID\n/destination set -100CHANNEL_ID"
+            "\n/filebot add @BotUsername -100DATABASE_ID\n/position before|after"
+        )
+    if cmd == "/source":
+        require(
+            len(args) == 2 and args[0] in ("add", "remove"),
+            "Use /source add|remove -100CHANNEL_ID",
+        )
+        try:
+            channel = int(args[1])
+        except ValueError:
+            raise Invalid("invalid channel ID")
+        sources = set(cfg.sources)
+        if args[0] == "add":
+            sources.add(channel)
+        else:
+            require(channel in sources, "unknown source")
+            sources.remove(channel)
+        set_routes(store, cfg, sources=sorted(sources))
+        return command(store, cfg, "/settings")
+    if cmd == "/destination":
+        require(
+            len(args) == 2 and args[0] == "set", "Use /destination set -100CHANNEL_ID"
+        )
+        try:
+            channel = int(args[1])
+        except ValueError:
+            raise Invalid("invalid channel ID")
+        set_routes(store, cfg, dest=channel)
+        return command(store, cfg, "/settings")
+    if cmd == "/position":
+        require(
+            len(args) == 1 and args[0] in ("before", "after"),
+            "Use /position before|after",
+        )
+        set_routes(store, cfg, position=args[0])
+        return command(store, cfg, "/settings")
+    if cmd == "/update":
+        current = store.get("update", {})
+        if args == ["status"]:
+            if current.get("state") in ("requested", "running", "replacing"):
+                return "Update: " + current["state"]
+            return "Update: " + (
+                current.get("message") or current.get("state") or "idle"
+            )
+        if args == ["cancel"]:
+            store.cancel_requested_update()
+            return "Waiting update cancelled"
+        require(not args, "Use /update, /update status or /update cancel")
+        require(
+            current.get("state") not in ("requested", "running", "replacing"),
+            "Update already running",
+        )
+        store.set(
+            "update",
+            {
+                "state": "requested",
+                "id": uuid.uuid4().hex,
+                "previous_paused": bool(store.get("paused")),
+            },
+        )
+        return "Update requested. Queue waits until the update finishes."
     if cmd == "/filebot":
         bots = store.get("bots", {})
         selected = store.get("selected")
@@ -76,7 +189,25 @@ def command(store, cfg, text):
         name = args[1][1:].lower()
         if args[0] == "add" and len(args) == 3:
             binding = cfg.bindings.get(name)
-            require(binding and str(binding[1]) == args[2], "check CORNING_BINDINGS")
+            if resolved_bot is not None:
+                require(
+                    re.fullmatch(r"[a-z0-9_]{2,29}bot", name), "invalid bot username"
+                )
+                try:
+                    proposed = [int(resolved_bot), int(args[2])]
+                except ValueError:
+                    raise Invalid("invalid channel ID")
+                require(
+                    not binding or binding == proposed,
+                    "existing bot/database binding cannot be changed",
+                )
+                new_bindings = dict(cfg.bindings)
+                new_bindings[name] = proposed
+                set_routes(store, cfg, bindings=new_bindings)
+                binding = proposed
+            require(
+                binding and str(binding[1]) == args[2], "check bot/database pairing"
+            )
             bots[name] = binding
             store.set("bots", bots)
         elif name in bots and args[0] == "use":
@@ -147,6 +278,7 @@ async def main():
     lock = (path / "worker.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     store = Store(path / "queue.sqlite")
+    load_routes(store, cfg)
     client = Client(
         "automation",
         api_id=int(os.environ["API_ID"]),
@@ -158,6 +290,7 @@ async def main():
         sleep_threshold=0,
     )
     worker = Worker(client, store, cfg)
+    operation_lock = asyncio.Lock()
 
     async def notify(text):
         for offset in range(0, len(text), 3500):
@@ -166,6 +299,9 @@ async def main():
                     cfg.owner,
                     text[offset : offset + 3500],
                     disable_web_page_preview=True,
+                    reply_markup=types.ReplyKeyboardMarkup(
+                        [["/settings", "/queue"], ["/update"]], resize_keyboard=True
+                    ),
                 )
             except errors.FloodWait as e:
                 await asyncio.sleep(e.value)
@@ -180,20 +316,66 @@ async def main():
     )
     async def handle(_, m):
         try:
-            response = command(store, cfg, m.text)
+            async with operation_lock:
+                resolved_bot = None
+                parts = m.text.split()
+                if len(parts) == 4 and parts[:2] == ["/filebot", "add"]:
+                    bot = await client.get_users(parts[2])
+                    require(
+                        bot.is_bot
+                        and (bot.username or "").lower()
+                        == parts[2].lstrip("@").lower(),
+                        "bot identity mismatch",
+                    )
+                    try:
+                        channel = int(parts[3])
+                    except ValueError:
+                        raise Invalid("invalid channel ID")
+                    await worker.admin(channel, "me")
+                    await worker.admin(channel, bot.id)
+                    resolved_bot = bot.id
+                if (len(parts) == 3 and parts[:2] == ["/source", "add"]) or (
+                    len(parts) == 3 and parts[:2] == ["/destination", "set"]
+                ):
+                    try:
+                        channel = int(parts[2])
+                    except ValueError:
+                        raise Invalid("invalid channel ID")
+                    chat = await client.get_chat(channel)
+                    require(
+                        chat.type == enums.ChatType.CHANNEL and chat.id == channel,
+                        "expected channel",
+                    )
+                    if parts[0] == "/source":
+                        require(
+                            not chat.has_protected_content, "protected source channel"
+                        )
+                    await worker.admin(channel, "me", parts[0] == "/destination")
+                response = command(store, cfg, m.text, resolved_bot)
         except Invalid as e:
             response = str(e)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - report type only; never disclose credentials
             response = type(e).__name__
         await notify(response)
 
     async def loop():
         while True:
-            result = await worker.tick()
+            async with operation_lock:
+                update = store.get("update", {})
+                if update.get("state") in ("requested", "running", "replacing"):
+                    result = None
+                elif update.get("state") in ("done", "failed"):
+                    result = update.get("message", "Update finished")
+                else:
+                    result = await worker.tick()
             if result:
                 try:
                     await notify(result)
-                except Exception as exc:
+                    if update.get("state") in ("done", "failed"):
+                        async with operation_lock:
+                            if store.get("update", {}).get("id") == update.get("id"):
+                                store.set("update", {})
+                except Exception as exc:  # noqa: BLE001 - keep queue alive after notification errors
                     print("Notification failed:", type(exc).__name__, flush=True)
             await asyncio.sleep(1)
 
@@ -216,7 +398,7 @@ if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
     try:
         asyncio.run(main())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - avoid printing connection secrets
         print(
             "Startup/worker failed:",
             str(e) if isinstance(e, Invalid) else type(e).__name__,

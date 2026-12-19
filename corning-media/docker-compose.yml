@@ -2,7 +2,16 @@ services:
   automation:
     build: .
     restart: unless-stopped
-    env_file: .env
+    environment:
+      API_ID: ${API_ID:-}
+      API_HASH: ${API_HASH:-}
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      OWNER_ID: ${OWNER_ID:-}
+      SOURCE_CHANNELS: ${SOURCE_CHANNELS:-}
+      DESTINATION_CHANNEL: ${DESTINATION_CHANNEL:-}
+      CORNING_BINDINGS: ${CORNING_BINDINGS:-}
+      LINK_POSITION: ${LINK_POSITION-after}
+      DATA_DIR: ${DATA_DIR:-data}
     volumes:
       - state:/app/data
     healthcheck:
@@ -10,5 +19,23 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+  updater:
+    build:
+      context: .
+      dockerfile: Dockerfile.updater
+    restart: unless-stopped
+    working_dir: /checkout/corning-media
+    environment:
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    volumes:
+      - state:/app/data
+      - ..:/checkout
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os,time; assert time.time()-os.stat('/tmp/updater_heartbeat').st_mtime<30"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
 volumes:
   state:

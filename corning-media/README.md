@@ -4,12 +4,21 @@
 
 One private Telegram controller for an owner and several **already deployed** Corning bots. Each post requires approval. Use only source channels where you have permission to redistribute the selected posts, including via a Corning public link. This project needs no user session.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:df258122d06da6d577feaa148c93a5fcbaf9204609f5c8cede877f8bd4d3e1d4 -->
+
 ## Prepare Telegram
 
-1. Create a **separate** automation bot with @BotFather, and get API ID and hash from my.telegram.org. Use your numeric Telegram user ID for OWNER_ID. Start a private conversation with the controller.
-2. Make it an administrator in each authorized private source and grant it Post Messages on each private database and destination channel. Keep sources and databases unprotected. Protected posts are rejected. Use distinct channels for each role.
-3. For every running Corning bot verify its live deployment's CHANNEL_ID, numeric bot ID (numeric prefix of its own token), and username. Give it administrator and posting rights on that database. Restrict database writes and edits to trusted operators. **Never repoint that bot to another database**: old Corning links depend on its current configuration.
-4. In .env set CORNING_BINDINGS to comma-separated username:numericBotId:negativeDatabaseId triples. This is the trusted configuration; Telegram admin membership alone cannot prove another process's CHANNEL_ID. Only the controller's token goes in BOT_TOKEN. Set SOURCE_CHANNELS to comma-separated full negative channel IDs, DESTINATION_CHANNEL to one such ID and LINK_POSITION to before or after. Use a staging destination first.
+1. Create a separate automation bot with @BotFather. Get API ID and hash from my.telegram.org. Start a private conversation with the controller and record your numeric Telegram user ID.
+2. Make the controller an administrator in each authorized source and grant it Post Messages on each database and destination channel. Keep sources and databases unprotected. Use different channels for each role.
+3. For each running Corning bot verify its actual `CHANNEL_ID` and username. Make that bot an administrator with posting rights on its own database. Restrict database writes and edits to trusted operators. Changing its database changes the meaning of old links.
+4. Put only `API_ID`, `API_HASH`, the controller's `BOT_TOKEN`, and `OWNER_ID` in `.env`. For a private GitHub repository, also provide an optional read-only `GITHUB_TOKEN` for the updater. Add sources, destination, bots and position through the private Telegram chat. The bot/database pairing is trusted owner input: admin membership cannot prove another process's `CHANNEL_ID`. Use staging channels first.
+
+Existing `.env` routing fields remain supported and are loaded until the first Telegram configuration change; afterward the persistent SQLite settings take precedence.
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -59,24 +68,68 @@ sudo docker compose logs --tail 40 automation
 
 Save nano with Ctrl+O, Enter, Ctrl+X. No inbound application ports required. Re-run up after configuration changes. The named state volume holds data/queue.sqlite and its WAL. Keep the project directory name stable. Back up the whole volume with the worker stopped; never use down -v for upgrades. Use one replica; the process locks the volume. Docker restarts exited workers unless stopped manually. Health checks measure the connected client's event loop heartbeat, not end-to-end delivery. Inspect logs and restart with `sudo docker compose restart automation` if unhealthy.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:096e3e98daa25bbdebcafc28133f7c54530f4544d1434052a9b8cece6d95634d -->
+
 ## Private commands
 
+In the controller bot's private chat, signed in as the configured owner:
+
 ```text
+/start
+/settings
+/source add -1001234567890
+/destination set -1001234567891
 /filebot add @ExampleBot -1001234567892
 /filebot use @ExampleBot
-/filebot list
+/position after
 https://t.me/c/1234567890/42
 /preview
 /confirm 1
 ```
 
-Submit 1–50 whitespace-separated private post links. One album member selects the group. Wait for the automatic media preview and the matching job number, bot, URL and destination. **Open the link and check its contents before confirming**, especially when onboarding a new bot. /preview resends the pending preview. /confirm ID authorizes that job only. Processing waits at each preview.
+`/source remove ID` removes an authorized source. `/position before` places the link first. The controller validates admin permissions when adding a channel or bot and rechecks them before processing. Verify that each Corning deployment actually uses the database supplied in `/filebot add`: this is trusted owner input. Existing bot usernames cannot be rebound to a different database because their previous links depend on that pairing. Settings are saved in SQLite.
 
-- /filebot remove @ExampleBot removes it from the saved list. /filebot off disables new submissions. Both preserve existing jobs and their routes. To revoke a route remove the binding and restart.
-- /queue shows up to 50 active or problematic jobs. /queue done shows the last 50 terminal or uncertain jobs.
-- /queue pause stops after the current operation; /queue resume continues. /queue cancel drops the first waiting job; /queue discard drops all waiting jobs. In-flight sends and stored uploads are not deleted.
-- /queue resolve ID retries a failed job using existing receipts and requires fresh confirmation. For Uncertain, first inspect database and destination history. Use /queue resolve ID retry **only after verifying the send did not happen**. Otherwise /queue resolve ID cancel closes the job without another send; reconcile any missing IDs manually. Cancelled posts can be submitted again.
-- Missing rights: check all three channels and both bots. A changed source, database mismatch or edited file blocks delivery. Inspect the source and receipt before retrying. Overlong captions fail instead of truncating.
+Submit 1–50 whitespace-separated private post links. One album member selects the group. Each post waits for approval. **Open the preview link and check its contents before confirming.** `/preview` resends it. `/confirm ID` approves the matching job.
+
+- `/filebot list`, `/filebot remove @ExampleBot` and `/filebot off` manage selection. Removal does not cancel existing jobs.
+- `/queue` shows active and problematic jobs; `/queue done` shows recent completed jobs.
+- `/queue pause` stops after the current operation; `/queue resume` continues. `/queue cancel` drops the first waiting job; `/queue discard` drops all waiting jobs.
+- `/queue resolve ID` retries a failed job using its existing receipt and requires fresh confirmation. For an Uncertain job, inspect database and destination history first. Use `/queue resolve ID retry` only after verifying the send did not happen, or `/queue resolve ID cancel` to close it.
+- Changing a source, destination, or binding can cause older queued jobs to fail their rechecks. Overlong captions fail instead of being truncated.
+
+## Update from Telegram
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:ab3f17389d6bd108d18df003ff59ea702a99b6c88bfdb7a49ef1ea45c29fd8fb -->
+
+After the initial installation, send `/update` or press the Update keyboard button in the owner's private chat. The updater checks the configured origin and branch, refuses tracked local changes, fetches only fast-forward changes, rebuilds both images and replaces the automation and updater services. It waits for their health checks. The queue waits during the update, and the bot reports success or failure. Use `/update status` to check progress or `/update cancel` to cancel a request that has not started. An update already running cannot be cancelled.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+The updater requires a Git clone of this exact branch. A private GitHub repository needs a read-only token in `GITHUB_TOKEN` at initial installation. Keep that token private. The updater mounts the Docker socket and consequently has administrator-level control of the VPS Docker daemon. The automation container does not mount it. Keep the GitHub branch, bot token and owner account secure.
+
+For an existing installation made before the updater was added, install it once from the VPS:
+
+```sh
+cd Aadhunik/corning-media
+git pull --ff-only
+sudo docker compose up -d --build
+```
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:990b9941ce13b08bde1d1dc5d449fbd6bb6250eaf7422a1a82b4ea4473e7d86c -->
+
+If the updater, network, credentials or Docker daemon are unavailable, VPS access may be needed for repair.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Architecture and compatibility
 
@@ -87,11 +140,24 @@ Submit 1–50 whitespace-separated private post links. One album member selects 
 - Videos, photos, documents, audio and GIF animations reuse existing files without transcoding. Albums use Telegram media groups. Caption entities retain UTF-16 offsets; the link goes on the first caption or first item. Single posts retain HTTP(S) URL buttons only. Telegram can normalize whitespace and restrict metadata. Callbacks and album keyboards are omitted.
 - Processing resumes after restart. Interrupted Uploading or Publishing becomes Uncertain. Safe temporary errors retry up to three times with backoff or FloodWait. Ambiguous sends require inspection. SQLite events persist status changes and sanitized errors.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:29f3d6b650720df764b72e0123a9c27d3a533da24e38f92ebf040953e9a200a6 -->
+
 ## Validation
 
-Run `python -m pip install -r requirements.txt` and `python -m unittest -v` from this directory in a Python 3.13 virtual environment. Eight tests passed inside the Docker image using synthetic Telegram responses: ordered 20-post processing, bot switching and duplicates, albums and gaps, caption offsets, stale receipts, changed files, restart and link failure recovery, protection and ambiguous uploads. Compose config passed. The sandbox build needed host networking for DNS.
+<!-- coderabbit-ai-generated:v1 -->
 
-Before production, test all media types on private staging channels, open the preview link in each Corning bot, check file names, entities and order, confirm and compare the destination. Restart with a pending preview, revoke posting rights and verify rejection, then restore rights and resolve. Live Telegram, external Corning delivery and a VPS reboot have not been exercised.
+<!-- coderabbit-ai-generated-section:v1:c56f0168eda82c832d731ec4232b8433b076c18767bebf6b69c1f5c24aa5946e -->
+
+Run `python -m pip install -r requirements.txt` and `python -m unittest -v` in a Python 3.13+ virtual environment. Eighteen tests passed using synthetic Telegram responses and a disposable Git repository, covering configuration persistence, route conflicts, ordered queue processing, mapping rechecks, album handling, update requests and recovery. A Docker Compose test replaced both the updater and a healthy synthetic automation service from a local test repository; it did not connect to Telegram.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+Before production, test all media types on private staging channels. Open the preview link for every Corning bot, check the file, filename, caption and order, then compare the destination. Live Telegram, external Corning delivery, updating an actual VPS and VPS reboot have not been exercised.
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Publish a standalone repository
 

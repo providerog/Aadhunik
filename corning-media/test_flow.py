@@ -4,7 +4,8 @@ import unittest
 from types import SimpleNamespace as Obj
 from unittest.mock import patch
 
-from pyrogram import enums, types, errors
+from pyrogram import enums, errors, types
+
 from app import command, settings
 from mapping import Invalid, caption, link_for
 from queue_store import Store
@@ -79,11 +80,17 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         with (
             open(".env.example") as f,
             patch.dict("os.environ", dict(line.strip().split("=", 1) for line in f)),
+            patch.dict(
+                "os.environ",
+                API_ID="1",
+                API_HASH="fake",
+                BOT_TOKEN="fake",
+                SOURCE_CHANNELS=str(SRC),
+                DESTINATION_CHANNEL=str(DEST),
+                CORNING_BINDINGS=f"ExampleBot:111111111:{A},OtherBot:222222222:{B}",
+            ),
         ):
-            with patch.dict(
-                "os.environ", API_ID="1", API_HASH="fake", BOT_TOKEN="fake"
-            ):
-                self.cfg = settings()
+            self.cfg = settings()
         self.restart()
         self.cmd(f"/filebot add @ExampleBot {A}")
         self.cmd("/filebot use @ExampleBot")
@@ -161,6 +168,13 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         self.cmd("/confirm 1")
         self.assertIn("Failed", await self.w.tick())
         self.assertNotIn((DEST, 101), self.tg.messages)
+
+    async def test_route_change_blocks_queued_job(self):
+        self.cmd(URL + "1")
+        self.cmd("/destination set -1001234567894")
+        self.assertIn("route disabled", await self.w.tick())
+        self.assertEqual(self.s.job(1)["dest"], DEST)
+        self.assertFalse(self.tg.messages)
 
     async def test_recovery(self):
         self.cmd(URL + "1")

@@ -1,6 +1,7 @@
 import json
-import sqlite3
 import re
+import sqlite3
+
 from mapping import require
 
 LINK = re.compile(r"https://t\.me/c/([1-9]\d{0,11})/([1-9]\d{0,9})(?:\?single)?")
@@ -35,6 +36,18 @@ class Store:
         with self.sql:
             self.sql.execute(
                 "INSERT OR REPLACE INTO settings VALUES(?,?)", (key, json.dumps(value))
+            )
+
+    def cancel_requested_update(self):
+        with self.sql:
+            self.sql.execute("BEGIN IMMEDIATE")
+            update = self.get("update", {})
+            require(
+                update.get("state") == "requested",
+                "Only a waiting update can be cancelled",
+            )
+            self.sql.execute(
+                "INSERT OR REPLACE INTO settings VALUES('update', ?)", (json.dumps({}),)
             )
 
     def find(self, *states):
@@ -85,6 +98,10 @@ class Store:
         require(row == values, "upload receipt mismatch")
 
     def enqueue(self, links, config):
+        require(
+            config.dest is not None and config.sources,
+            "set /source and /destination first",
+        )
         bot = self.get("selected")
         require(bot in self.get("bots", {}), "use /filebot use first")
         uid, db = self.get("bots")[bot]
@@ -112,20 +129,20 @@ class Store:
             if row:
                 result.append(f"duplicate #{row[0]}")
                 continue
-            j = dict(
-                src=src,
-                mid=mid,
-                members=[mid],
-                bot=bot,
-                uid=uid,
-                db=db,
-                dest=config.dest,
-                position=config.position,
-                uploads=[],
-                published=[],
-                token=None,
-                link=None,
-            )
+            j = {
+                "src": src,
+                "mid": mid,
+                "members": [mid],
+                "bot": bot,
+                "uid": uid,
+                "db": db,
+                "dest": config.dest,
+                "position": config.position,
+                "uploads": [],
+                "published": [],
+                "token": None,
+                "link": None,
+            }
             self.save(j, "Queued")
             result.append(f"#{j['id']}")
         return " ".join(result)
