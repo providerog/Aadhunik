@@ -120,9 +120,11 @@ https://t.me/c/1234567890/42
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:b0d4dff407bd75c162af343829c3bbcf108af40146f16f29663337c75ee7fca1 -->
+<!-- coderabbit-ai-generated-section:v1:abee5cb1cfc454c3d303f89eb1b51c3dd5c314f18c48191aca873269acdaa3a8 -->
 
 Use `/login` in the owner-only private bot chat to connect the Telegram user account, then follow the prompts. `/login cancel` cancels an unfinished login; `/logout` removes the connected session. The account must already be a member of the source. `/source add ID` checks the exact channel ID, membership and read access; it does not require source admin rights. Forward-restricted sources require the user session. If no user is connected, the existing bot-admin flow remains available for unprotected sources. Adding a source means you assert permission to republish its content.
+
+If Telegram rejects an expired login code, use `/login qr` in the owner-only bot chat. On a screen where the QR can be displayed, open the bot chat. In an already signed-in Telegram app, open Settings > Devices > Link Desktop Device and scan the QR. A second device or screen is usually needed. The QR refreshes automatically; `/login cancel` stops the attempt. If two-step verification is requested, send the password only to your own trusted bot. Bot chats are not end-to-end encrypted: the QR can authorize access to your account, so never share it. The bot deletes the QR message after use or cancellation when Telegram permits, but cannot erase copies or backups. Live Telegram compatibility must be verified with an authorized account.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -261,9 +263,9 @@ A reply error is logged by exception type only. Never share bot tokens, API hash
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:fde9e9b03d6e889c3518401e05e997864f6f9af575ae1a37fc65d02e576d0092 -->
+<!-- coderabbit-ai-generated-section:v1:66527199d73d93a1b0eacb26f81c29a518a9dc5018b4a1432ad7da83532043fd -->
 
-Run `python -m pip install -r requirements.txt` and `python -m unittest -v` in a Python 3.13+ virtual environment. Forty-four tests passed with synthetic Telegram responses and a disposable Git repository, covering user-session login, forwarding-restricted sources, membership, protected databases, ordered albums, media mismatch blocking, queue and update recovery. A Docker Compose test replaced both the updater and a healthy synthetic service; it did not connect to Telegram.
+Run `python -m pip install -r requirements.txt` and `python -m unittest -v` in a Python 3.13+ virtual environment. Fifty-three tests passed with synthetic Telegram responses and a disposable Git repository, covering QR login, user-session login, forwarding-restricted sources, membership, protected databases, ordered albums, media mismatch blocking, queue and update recovery. A Docker Compose test previously replaced both the updater and a healthy synthetic service. Live Telegram authentication and media transfer remain unverified.
 
 <!-- /coderabbit-ai-generated:v1 -->
 

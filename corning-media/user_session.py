@@ -1,5 +1,6 @@
 """Owner-controlled Telegram user session for reading authorized sources."""
 
+import asyncio
 import base64
 import os
 import re
@@ -10,7 +11,8 @@ from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from pyrogram import Client, errors
+from pyrogram import Client, errors, raw
+from pyrogram.session import Auth, Session
 
 from mapping import Invalid, require
 
@@ -153,6 +155,98 @@ class UserSession:
             await self.close()
             raise
 
+    async def begin_qr(self):
+        if self.client and self.client.is_initialized and self.client.is_connected:
+            return "User account already connected."
+        await self.close()
+        self.client = self.make_client()
+        # The login token confirmation arrives as an update before initialization.
+        self.client.no_updates = False
+        try:
+            if await self.client.connect():
+                self.client.no_updates = True
+                return await self.activate()
+            self.stage = "qr"
+            self.deadline = time.monotonic() + 300
+            return "Preparing QR login. Use /login cancel to stop."
+        except Exception:
+            await self.close()
+            raise
+
+    async def qr_exchange(self):
+        """Use Telegram's QR login protocol without printing the login token."""
+        require(self.stage == "qr", "No QR login in progress")
+        require(
+            time.monotonic() <= self.deadline,
+            "QR login expired; use /login qr again",
+        )
+        try:
+            result = await self.client.session.invoke(
+                raw.functions.auth.ExportLoginToken(
+                    api_id=self.api_id, api_hash=self.api_hash, except_ids=[]
+                )
+            )
+            if isinstance(result, raw.types.auth.LoginTokenMigrateTo):
+                await self.client.session.stop()
+                await self.client.storage.dc_id(result.dc_id)
+                await self.client.storage.auth_key(
+                    await Auth(
+                        self.client,
+                        await self.client.storage.dc_id(),
+                        await self.client.storage.test_mode(),
+                    ).create()
+                )
+                self.client.session = Session(
+                    self.client,
+                    await self.client.storage.dc_id(),
+                    await self.client.storage.auth_key(),
+                    await self.client.storage.test_mode(),
+                )
+                await self.client.session.start()
+                result = await self.client.session.invoke(
+                    raw.functions.auth.ImportLoginToken(token=result.token)
+                )
+            if isinstance(result, raw.types.auth.LoginToken):
+                return result
+            require(
+                isinstance(result, raw.types.auth.LoginTokenSuccess),
+                "Unexpected QR login response",
+            )
+            require(
+                result.authorization.user and not result.authorization.user.bot,
+                "A Telegram user account is required",
+            )
+            await self.client.storage.user_id(result.authorization.user.id)
+            await self.client.storage.is_bot(False)
+            self.client.no_updates = True
+            return await self.activate()
+        except errors.SessionPasswordNeeded:
+            self.stage = "password"
+            self.client.no_updates = True
+            return "Two-step verification is enabled. Send your password."
+
+    async def wait_for_qr_update(self, expires):
+        """Wait for Telegram's confirmation update or for the token to expire."""
+        remaining_login = self.deadline - time.monotonic()
+        require(remaining_login > 0, "QR login expired; use /login qr again")
+        timeout = min(expires - time.time(), remaining_login)
+        if timeout <= 0:
+            await asyncio.sleep(1)
+            return
+        end = time.monotonic() + timeout
+        while True:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                return
+            try:
+                update, _, _ = await asyncio.wait_for(
+                    self.client.dispatcher.updates_queue.get(), remaining
+                )
+            except TimeoutError:
+                return
+            if isinstance(update, raw.types.UpdateLoginToken):
+                return
+
     async def reply(self, text):
         require(self.stage is not None, "Use /login first")
         if time.monotonic() > self.deadline:
@@ -187,7 +281,10 @@ class UserSession:
             raise Invalid("Invalid login code; try again") from exc
         except errors.PhoneCodeExpired as exc:
             await self.close()
-            raise Invalid("Login code expired; use /login again") from exc
+            raise Invalid(
+                "Telegram rejected the expired login code. "
+                "Try /login qr or request a new code with /login."
+            ) from exc
         except errors.PasswordHashInvalid as exc:
             raise Invalid("Incorrect two-step password; try again") from exc
 

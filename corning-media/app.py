@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import fcntl
+import io
 import logging
 import os
 import re
@@ -8,6 +10,7 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+import qrcode
 from pyrogram import Client, enums, errors, filters, idle, types
 
 from mapping import Invalid, require
@@ -15,6 +18,16 @@ from media_transfer import clear_interrupted_downloads
 from queue_store import ACTIVE, Store
 from user_session import UserSession
 from worker import Worker, summary
+
+
+def login_qr_image(token):
+    encoded = base64.urlsafe_b64encode(token).rstrip(b"=").decode("ascii")
+    image = qrcode.make(f"tg://login?token={encoded}")
+    output = io.BytesIO()
+    output.name = "telegram-login.png"
+    image.save(output, format="PNG")
+    output.seek(0)
+    return output
 
 
 def settings():
@@ -103,7 +116,7 @@ def command(store, cfg, text, resolved_bot=None):
     require(args, "send private post links")
     cmd = args.pop(0).lower()
     if cmd == "/start":
-        return "/login • /settings • /source • /destination • /position • /filebot • /queue • /preview"
+        return "/login • /login qr • /settings • /source • /destination • /position • /filebot • /queue • /preview"
     if cmd == "/settings":
         return (
             f"Sources: {', '.join(map(str, sorted(cfg.sources))) or 'not set'}\n"
@@ -300,6 +313,7 @@ async def main():
     )
     worker = Worker(client, store, cfg, user_session)
     operation_lock = asyncio.Lock()
+    qr_task = None
 
     async def notify(text):
         for offset in range(0, len(text), 3500):
@@ -320,20 +334,68 @@ async def main():
                     disable_web_page_preview=True,
                 )
 
+    async def qr_login():
+        qr_message = None
+        try:
+            while True:
+                async with operation_lock:
+                    if user_session.stage != "qr":
+                        return
+                    result = await user_session.qr_exchange()
+                    if qr_message:
+                        await qr_message.delete()
+                        qr_message = None
+                    if isinstance(result, str):
+                        await notify(result)
+                        return
+                    qr_message = await client.send_photo(
+                        cfg.owner,
+                        login_qr_image(result.token),
+                        caption=(
+                            "On a device already signed in to your account, open Telegram "
+                            "Settings > Devices > Link Desktop Device and scan this QR. "
+                            "Only scan it yourself; it grants account access. "
+                            "This code refreshes automatically. /login cancel stops login."
+                        ),
+                    )
+                    expires = result.expires
+                await user_session.wait_for_qr_update(expires)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - do not leak login tokens
+            async with operation_lock:
+                await user_session.close()
+            try:
+                detail = str(exc) if isinstance(exc, Invalid) else type(exc).__name__
+                await notify("QR login failed: " + detail)
+            except Exception:
+                pass
+        finally:
+            if qr_message:
+                try:
+                    await qr_message.delete()
+                except Exception:
+                    pass
+
     @client.on_message(
         filters.private & filters.user(cfg.owner) & filters.text & filters.incoming
     )
     async def handle(_, m):
+        nonlocal qr_task
         try:
             async with operation_lock:
                 resolved_bot = None
                 parts = m.text.split()
                 if parts == ["/login", "cancel"]:
                     if user_session.stage:
+                        if qr_task and not qr_task.done():
+                            qr_task.cancel()
                         await user_session.close()
                         response = "Login cancelled."
                     else:
                         response = "No login in progress."
+                elif user_session.stage == "qr":
+                    response = "Scan the QR code or send /login cancel."
                 elif user_session.stage:
                     try:
                         deleted = await m.delete()
@@ -346,6 +408,10 @@ async def main():
                     response = await user_session.reply(m.text)
                 elif parts == ["/login"]:
                     response = await user_session.begin()
+                elif parts == ["/login", "qr"]:
+                    response = await user_session.begin_qr()
+                    if user_session.stage == "qr":
+                        qr_task = asyncio.create_task(qr_login())
                 elif parts == ["/logout"]:
                     response = await user_session.logout()
                 else:
@@ -445,6 +511,9 @@ async def main():
                 task.result()
     finally:
         try:
+            if qr_task:
+                qr_task.cancel()
+                await asyncio.gather(qr_task, return_exceptions=True)
             await user_session.close()
         finally:
             store.sql.close()
