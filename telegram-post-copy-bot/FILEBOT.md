@@ -13,7 +13,15 @@ Ye feature owner ke liye hai. `/single` aur `/batch` ke normal destination ko `/
 
 <!-- coderabbit-ai-generated-section:v1:1a75dd191785a47e29f6600fccdf42ca750f9b22564559e07ecbd3eeb33ffc3e -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d5022de410fb4692f4e98eedacf89a15720b8e8fedac088618b73d27c5c87a6a -->
+
 4. `/single` ya `/batch` se source post link bhejein. Agar post mein supported Telegram bot deep link mila to uske media ko target DB channel mein store karke naya link post mein lagaya jayega. Publish karne se pehle `/login` account naya link target bot mein kholta hai aur check karta hai ki wahi files mil rahi hain. Is account ko target bot se files milni chahiye. Agar galat files milti hain, target bot ki DB channel setting ko `/filebot` wali media DB se match karein.
+
+Agar source bot media ko request se link nahi karta, exact file control bot ko forward karein. `/single` bhejein, phir us forwarded file ko **Reply** karke original channel post ka link bhejein. Is mode mein ek file use hoti hai; target FileBot ka link publish karne se pehle verify hota hai.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

@@ -149,7 +149,7 @@ def make_link(username, channel_id, message_ids):
     return f"https://t.me/{username}?start={encoded}"
 
 
-async def _store(source, channel_id, selected, cancelled=None):
+async def _store(source, channel_id, selected, cancelled=None, *, download_client=None):
     prepared = []
     for item in selected:
         clean = copy(item)
@@ -167,7 +167,7 @@ async def _store(source, channel_id, selected, cancelled=None):
         with tempfile.TemporaryDirectory(prefix="telegram-filebot-") as directory:
             for item, kind in prepared:
                 _check_cancel(cancelled)
-                path, thumb = await _download(source, item, kind, directory)
+                path, thumb = await _download(download_client or source, item, kind, directory)
                 _check_cancel(cancelled)
                 kwargs = _metadata(kind, item, thumb)
                 if kind == "document":
@@ -217,7 +217,8 @@ def _require_request_match(items, request_id):
         grouped = sum(bool(getattr(item, "media_group_id", None)) for item in items)
         raise CopyError(f"Source bot did not link every file to this request. No post was published. "
                         f"Diagnostic: files={len(items)}, direct={direct}, grouped={grouped}, "
-                        f"anchored_albums={len(anchored_groups)}, unverified={len(unverified)}.")
+                        f"anchored_albums={len(anchored_groups)}, unverified={len(unverified)}. "
+                        "For an exact file, forward it here, run /single, and reply to the forwarded file with the post link.")
 
 
 async def _verify_delivery(source, account_id, target_id, channel_id, link, stored, cancelled):
@@ -246,12 +247,15 @@ async def _verify_delivery(source, account_id, target_id, channel_id, link, stor
                             "No post was published; uploaded files may remain.")
 
 
-async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None, on_ambiguous="auto"):
+async def convert_links(source, control, owner, messages, username, channel_id, cancelled=None, on_ambiguous="auto",
+                        *, exact_file=None):
     # Keep accepting existing policy names; none can publish unverified files.
     if on_ambiguous not in ("auto", "select", "error"):
         raise ValueError("Invalid ambiguous-response policy")
     links = list(dict.fromkeys(link for message in messages for link in bot_links(message)))
     links = [link for link in links if BOT_LINK.fullmatch(link).group(1).lower() != username.lower()]
+    if exact_file is not None and len(links) != 1:
+        raise CopyError("An exact file requires a post with one source bot link to convert.")
     if not links:
         return messages
     logger.info("FileBot conversion started bot=@%s db_channel=%s", username, channel_id)
@@ -260,6 +264,17 @@ async def convert_links(source, control, owner, messages, username, channel_id, 
     except CopyError:
         logger.warning("FileBot target validation failed bot=@%s db_channel=%s", username, channel_id)
         raise
+    if exact_file is not None:
+        if (getattr(getattr(exact_file, "from_user", None), "id", None) != owner or
+                getattr(getattr(exact_file, "chat", None), "id", None) != owner or
+                getattr(exact_file, "media_group_id", None) or
+                getattr(exact_file, "has_protected_content", False) or not media_type(exact_file)):
+            raise CopyError("Reply to one file you sent in your private chat with this bot.")
+        stored = await _store(source, channel_id, [exact_file], cancelled, download_client=control)
+        new_link = make_link(username, channel_id, [message.id for message in stored])
+        await _verify_delivery(source, account.id, target_bot.id, channel_id, new_link, stored, cancelled)
+        _check_cancel(cancelled)
+        return [rewrite_message(message, {links[0]: new_link}) for message in messages]
     replacements = {}
     for link in links:
         _check_cancel(cancelled)

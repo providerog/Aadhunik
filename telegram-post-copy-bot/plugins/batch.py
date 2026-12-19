@@ -149,7 +149,7 @@ async def get_uclient(uid):
         return None
 
 
-async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None, on_ambiguous="auto", queue_format=True, skipped_ids=None):
+async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None, on_ambiguous="auto", queue_format=True, skipped_ids=None, *, exact_file=None):
     try:
         cfg_chat = await get_user_data_key(uid, 'chat_id', None)
         destination, topic = parse_destination(cfg_chat, d)
@@ -157,6 +157,8 @@ async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None,
         copy_options = {'preprocess': prepare_queue_post} if queue_format else {}
         filebots = await get_user_data_key(uid, 'file_sharing_bots', None)
         active = filebots.get('active') if isinstance(filebots, dict) else None
+        if exact_file is not None and not active:
+            raise CopyError('Select a target FileBot before processing an exact file.')
         if active:
             bots = filebots.get('bots', {})
             channel = bots.get(active) if isinstance(bots, dict) else None
@@ -166,7 +168,8 @@ async def process_msg(c, u, m, d, lt, uid, i, copied_ids=None, post_source=None,
             async def transform(messages):
                 if invalid_channel:
                     raise CopyError('Set the selected file bot DB channel using /filebot add.')
-                converted = await convert_links(u, X, uid, messages, active, channel, cancelled=cancelled, on_ambiguous=on_ambiguous)
+                options = {} if exact_file is None else {"exact_file": exact_file}
+                converted = await convert_links(u, X, uid, messages, active, channel, cancelled=cancelled, on_ambiguous=on_ambiguous, **options)
                 return format_queue_post(converted, active) if queue_format else converted
             ids = await copy_post(post_source or u, c, m, destination, topic, large_sender=Y, transform=transform, cancelled=cancelled, **copy_options)
         elif on_ambiguous == 'error' or queue_format:
@@ -212,7 +215,7 @@ async def process_cmd(c, m):
         return
     
     Z[uid] = {'step': 'start' if cmd == 'batch' else 'start_single'}
-    await pro.edit('Send the start and end post links in one message (or send them one at a time).' if cmd == 'batch' else 'Send the post link to process.')
+    await pro.edit('Send the start and end post links in one message (or send them one at a time).' if cmd == 'batch' else 'Send the post link. If automatic matching fails, run /single again and send the post link as a reply to the exact file you forwarded here.')
 
 @X.on_message(filters.command(['cancel', 'stop']) & ~login_in_progress)
 async def cancel_cmd(c, m):
@@ -284,10 +287,10 @@ async def text_handler(c, m):
         await run_batch(c, m, uid, count)
 
     elif s == 'start_single':
-        L = m.text
-        i, d, lt = E(L)
-        if not i or not d:
-            await m.reply_text('Invalid link format.')
+        try:
+            i, d, lt = parse_batch_link(m.text.strip(), E)
+        except ValueError as exc:
+            await m.reply_text(str(exc))
             Z.pop(uid, None)
             return
 
@@ -321,7 +324,12 @@ async def text_handler(c, m):
         try:
             msg = await get_msg(ubot, uc, i, s, lt)
             if msg:
-                res = await process_msg(ubot, uc, msg, str(m.chat.id), lt, uid, i)
+                exact_file = getattr(m, 'reply_to_message', None)
+                if exact_file is None and getattr(m, 'reply_to_message_id', None):
+                    await pt.edit('The replied-to message is unavailable. Forward the file here and try again.')
+                    return
+                options = {} if exact_file is None else {'exact_file': exact_file}
+                res = await process_msg(ubot, uc, msg, str(m.chat.id), lt, uid, i, **options)
                 await pt.edit(f'1/1: {res}')
             else:
                 await pt.edit('Message not found or source account has no access.')

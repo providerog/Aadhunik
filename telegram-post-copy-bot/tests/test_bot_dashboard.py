@@ -75,7 +75,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             with patch.dict(sys.modules, {'plugins.batch': batch}):
                 await dashboard.dashboard_callback(None, event)
             self.assertEqual(batch.Z[7]['step'], 'start_single')
-            status.edit.assert_awaited_once_with('Send the post link to process.')
+            self.assertIn('Send the post link', status.edit.call_args.args[0])
         finally:
             batch.Z.pop(7, None)
 

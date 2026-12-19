@@ -33,6 +33,23 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.batch = load_batch()
 
+    async def test_single_passes_the_replied_file_and_keeps_the_original_post(self):
+        bot, source, status = NS(), NS(), NS(edit=AsyncMock())
+        exact_file = file_item(11, peer=3)
+        post = message(photo=media())
+        request = NS(text='https://t.me/c/55/10', chat=NS(id=3), from_user=NS(id=3),
+                     reply_to_message=exact_file, reply_text=AsyncMock(return_value=status))
+        self.batch.Z[3] = {'step': 'start_single'}
+        self.batch.UB[3] = bot
+        self.batch.get_ubot = AsyncMock(return_value=bot)
+        self.batch.get_uclient = AsyncMock(return_value=source)
+        self.batch.get_msg = AsyncMock(return_value=post)
+        self.batch.process_msg = AsyncMock(return_value='Copied.')
+        await self.batch.text_handler(None, request)
+        self.batch.process_msg.assert_awaited_once_with(bot, source, post, '3', 'private', 3, -10055,
+                                                       exact_file=exact_file)
+        status.edit.assert_awaited_once_with('1/1: Copied.')
+
     async def test_source_access_failure_and_peer_cache_refresh(self):
         source = NS(get_messages=AsyncMock(side_effect=[RuntimeError('unknown peer'), NS(id=10, empty=False)]))
         async def dialogs():

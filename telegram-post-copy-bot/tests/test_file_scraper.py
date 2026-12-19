@@ -32,6 +32,35 @@ def target_client():
 
 
 class DeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_exact_file_uses_only_the_replied_media_and_verifies_delivery(self):
+        scraper._locks.clear()
+        source = target_client()
+        exact = item(11, peer=7)
+        stored = item(31, peer=-100123, file_id='exact-file')
+        source.send_photo = AsyncMock(return_value=stored)
+        source.get_messages = AsyncMock(return_value=[stored])
+        control = NS(download_media=AsyncMock(return_value='/tmp/exact.jpg'))
+        post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None)
+        delivered = item(41, peer=200, file_id='exact-file')
+        with patch.object(scraper, '_wait_for_candidates', new=AsyncMock(return_value=[delivered])):
+            result = await scraper.convert_links(source, control, 7, [post], 'target_bot', -100123,
+                                                 exact_file=exact)
+        self.assertEqual(result[0].text, scraper.make_link('target_bot', -100123, [31]))
+        control.download_media.assert_awaited_once()
+        self.assertEqual(control.download_media.await_args.args[0].id, exact.id)
+        source.send_message.assert_awaited_once()
+        self.assertEqual(source.send_message.await_args.args[0], 200)
+
+    async def test_exact_file_from_a_different_user_cannot_be_uploaded(self):
+        source = target_client()
+        post = NS(id=55, text='https://t.me/source_bot?start=abc', entities=None)
+        with patch.object(scraper, '_store', new_callable=AsyncMock) as store:
+            with self.assertRaisesRegex(CopyError, 'Reply to one file'):
+                await scraper.convert_links(source, NS(), 7, [post], 'target_bot', -100123,
+                                            exact_file=item(11, peer=7, sender=8))
+        store.assert_not_awaited()
+        source.send_message.assert_not_awaited()
+
     async def test_wrong_target_delivery_blocks_destination_even_when_uploads_match(self):
         scraper._locks.clear()
         source = target_client()
