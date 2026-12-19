@@ -215,10 +215,16 @@ def _require_request_match(items, request_id):
                    getattr(item, "media_group_id", None) not in anchored_groups)]
     if unverified:
         grouped = sum(bool(getattr(item, "media_group_id", None)) for item in items)
+        origins = [getattr(item, "forward_origin", None) for item in items]
+        forwarded = sum(origin is not None for origin in origins)
+        channel_origin = sum(getattr(origin, "type", None) == enums.MessageOriginType.CHANNEL and
+                             bool(getattr(getattr(origin, "chat", None), "id", None)) and
+                             bool(getattr(origin, "message_id", None)) for origin in origins)
         raise CopyError(f"Source bot did not link every file to this request. No post was published. "
                         f"Diagnostic: files={len(items)}, direct={direct}, grouped={grouped}, "
-                        f"anchored_albums={len(anchored_groups)}, unverified={len(unverified)}. "
-                        "For an exact file, forward it here, run /single, and reply to the forwarded file with the post link.")
+                        f"anchored_albums={len(anchored_groups)}, unverified={len(unverified)}, "
+                        f"forwarded={forwarded}, channel_origin={channel_origin}. "
+                        "If the exact file can be forwarded, send it here, run /single, and reply to it with the post link.")
 
 
 async def _verify_delivery(source, account_id, target_id, channel_id, link, stored, cancelled):

@@ -188,6 +188,19 @@ class ScraperTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(CopyError, 'unverified=1'):
             scraper._require_request_match([anchor, other], 10)
 
+    async def test_unlinked_origin_diagnostic_only_reports_counts(self):
+        plain, forwarded, hidden = item(11), item(12), item(13)
+        forwarded.forward_origin = NS(type=enums.MessageOriginType.CHANNEL,
+                                      chat=NS(id=-100555888777), message_id=987654321)
+        hidden.forward_origin = NS(type=enums.MessageOriginType.HIDDEN_USER)
+        with self.assertRaises(CopyError) as raised:
+            scraper._require_request_match([plain, forwarded, hidden], 10)
+        diagnostic = str(raised.exception)
+        self.assertIn('unverified=3, forwarded=2, channel_origin=1', diagnostic)
+        self.assertNotIn('-100555888777', diagnostic)
+        self.assertNotIn('987654321', diagnostic)
+        self.assertNotIn('f12', diagnostic)
+
     async def test_source_recheck_rejects_changed_album_provenance(self):
         selected, changed = item(11, reply=10), item(11, reply=10)
         selected.media_group_id, changed.media_group_id = 'album-a', 'album-b'
