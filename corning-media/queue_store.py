@@ -1,0 +1,131 @@
+import json
+import sqlite3
+import re
+from mapping import require
+
+LINK = re.compile(r"https://t\.me/c/([1-9]\d{0,11})/([1-9]\d{0,9})(?:\?single)?")
+ACTIVE = ("Queued", "Processing", "Uploading", "Link generated", "Publishing")
+
+
+class Store:
+    def __init__(self, path):
+        self.sql = sqlite3.connect(path)
+        self.sql.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
+        CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,status TEXT,data TEXT);
+        CREATE TABLE IF NOT EXISTS receipts(
+            job INTEGER UNIQUE, bot TEXT, uid INTEGER, db INTEGER, ids TEXT, digest TEXT,
+            UNIQUE(db,ids));
+        CREATE TABLE IF NOT EXISTS events(at TEXT DEFAULT CURRENT_TIMESTAMP, job INTEGER,status TEXT,reason TEXT);
+        """)
+        for j in self.find("Processing", "Uploading", "Publishing"):
+            if j["status"] == "Processing":
+                self.save(j, "Queued")
+            else:
+                self.save(j, "Uncertain", "restart during " + j["status"])
+
+    def get(self, key, default=None):
+        row = self.sql.execute(
+            "SELECT value FROM settings WHERE key=?", (key,)
+        ).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def set(self, key, value):
+        with self.sql:
+            self.sql.execute(
+                "INSERT OR REPLACE INTO settings VALUES(?,?)", (key, json.dumps(value))
+            )
+
+    def find(self, *states):
+        marks = ",".join("?" for _ in states)
+        return [
+            json.loads(r[0])
+            for r in self.sql.execute(
+                f"SELECT data FROM jobs WHERE status IN ({marks}) ORDER BY id", states
+            )
+        ]
+
+    def job(self, i):
+        row = self.sql.execute("SELECT data FROM jobs WHERE id=?", (i,)).fetchone()
+        require(row, "unknown job")
+        return json.loads(row[0])
+
+    def save(self, j, status, reason="", *, uploaded=False):
+        with self.sql:
+            if uploaded:
+                self.receipt(j, record=True)
+            if not j.get("id"):
+                j["id"] = self.sql.execute("INSERT INTO jobs DEFAULT VALUES").lastrowid
+            self.sql.execute(
+                "UPDATE jobs SET status=?,data=? WHERE id=?",
+                (status, json.dumps(dict(j, status=status, reason=reason)), j["id"]),
+            )
+            self.sql.execute(
+                "INSERT INTO events(job,status,reason) VALUES(?,?,?)",
+                (j["id"], status, reason),
+            )
+
+        j.update(status=status, reason=reason)
+
+    def receipt(self, j, *, record=False):
+        values = (
+            j["id"],
+            j["bot"],
+            j["uid"],
+            j["db"],
+            json.dumps(j["uploads"]),
+            j["digest"],
+        )
+        if record:
+            self.sql.execute("INSERT INTO receipts VALUES (?,?,?,?,?,?)", values)
+        row = self.sql.execute(
+            "SELECT job,bot,uid,db,ids,digest FROM receipts WHERE job=?", (j["id"],)
+        ).fetchone()
+        require(row == values, "upload receipt mismatch")
+
+    def enqueue(self, links, config):
+        bot = self.get("selected")
+        require(bot in self.get("bots", {}), "use /filebot use first")
+        uid, db = self.get("bots")[bot]
+        require(config.bindings.get(bot) == [uid, db], "binding changed")
+        require(1 <= len(links) <= 50, "send 1–50 links")
+        posts = []
+        for url in links:
+            match = LINK.fullmatch(url)
+            require(match, "expected https://t.me/c/1234567890/42")
+            channel, mid = map(int, match.groups())
+            src = -1000000000000 - channel
+            require(
+                src in config.sources and mid < 2**31,
+                "source or message not authorized",
+            )
+            posts.append((src, mid))
+        result = []
+        for src, mid in posts:
+            row = self.sql.execute(
+                """SELECT DISTINCT jobs.id FROM jobs,json_each(data,'$.members') m
+                WHERE status!='Cancelled' AND json_extract(data,'$.src')=? AND m.value=?
+                AND json_extract(data,'$.dest')=?""",
+                (src, mid, config.dest),
+            ).fetchone()
+            if row:
+                result.append(f"duplicate #{row[0]}")
+                continue
+            j = dict(
+                src=src,
+                mid=mid,
+                members=[mid],
+                bot=bot,
+                uid=uid,
+                db=db,
+                dest=config.dest,
+                position=config.position,
+                uploads=[],
+                published=[],
+                token=None,
+                link=None,
+            )
+            self.save(j, "Queued")
+            result.append(f"#{j['id']}")
+        return " ".join(result)

@@ -1,0 +1,14 @@
+services:
+  automation:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - state:/app/data
+    healthcheck:
+      test: ["CMD","python","-c","import time; assert time.time()-float(open('data/heartbeat').read())<75"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  state:
