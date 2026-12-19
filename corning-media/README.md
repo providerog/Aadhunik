@@ -144,7 +144,23 @@ If the updater, network, credentials or Docker daemon are unavailable, VPS acces
 
 <!-- coderabbit-ai-generated-section:v1:29f3d6b650720df764b72e0123a9c27d3a533da24e38f92ebf040953e9a200a6 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:ccd988753c2be4890e6680aed41b94a25139815d0e460a1e3e2f0eaab738bb24 -->
+
+## Troubleshooting replies
+
+Run `sudo docker compose ps` and `sudo docker compose logs --tail=80 automation` from this directory. “Started” means the container started; “Telegram connected” shows that the bot authenticated and names the connected bot. If the service restarts or is unhealthy, check the startup error type. If it connects but does not reply, send `/start` to that bot in a private chat from the account whose numeric ID is configured as `OWNER_ID`. To check the configured ID locally:
+
+```sh
+sudo docker compose exec -T automation python -c 'import os; print("OWNER_ID:", os.getenv("OWNER_ID"))'
+```
+
+A reply error is logged by exception type only. Never share bot tokens, API hashes or credentials when asking for help.
+
 ## Validation
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

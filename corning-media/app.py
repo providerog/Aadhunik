@@ -356,7 +356,10 @@ async def main():
             response = str(e)
         except Exception as e:  # noqa: BLE001 - report type only; never disclose credentials
             response = type(e).__name__
-        await notify(response)
+        try:
+            await notify(response)
+        except Exception as exc:  # noqa: BLE001 - avoid leaking exception details or tokens
+            print("Reply failed:", type(exc).__name__, flush=True)
 
     async def loop():
         while True:
@@ -384,14 +387,26 @@ async def main():
             (path / "heartbeat").write_text(str(time.time()))
             await asyncio.sleep(20)
 
-    async with client:
-        tasks = [asyncio.create_task(fn()) for fn in (loop, health, idle)]
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        for task in done:
-            task.result()
+    print("Connecting to Telegram...", flush=True)
+    try:
+        async with client:
+            print(
+                "Telegram connected:",
+                f"@{client.me.username}" if client.me.username else "bot account",
+                flush=True,
+            )
+            tasks = [asyncio.create_task(fn()) for fn in (loop, health, idle)]
+            done, pending = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                task.result()
+    finally:
+        store.sql.close()
+        lock.close()
 
 
 if __name__ == "__main__":
