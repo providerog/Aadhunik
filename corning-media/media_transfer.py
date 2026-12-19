@@ -1,4 +1,4 @@
-"""Transfer unprotected media between Telegram accounts and verify its bytes."""
+"""Transfer accessible source media between Telegram accounts and verify its bytes."""
 
 import asyncio
 import hashlib
@@ -36,10 +36,10 @@ def file_digest(path):
     return digest.hexdigest()
 
 
-async def download(client, messages, directory, prefix):
+async def download(client, messages, directory, prefix, *, allow_protected=False):
     paths, digests = [], []
     for index, message in enumerate(messages):
-        kind, item = media(message)
+        kind, item = media(message, allow_protected=allow_protected)
         original = getattr(item, "file_name", None) or ""
         suffix = Path(original.replace("\\", "/")).suffix
         if not re.fullmatch(r"\.[a-zA-Z0-9]{1,10}", suffix):
@@ -82,11 +82,11 @@ def media_options(kind, item, message):
     return options
 
 
-async def upload(client, chat, messages, paths):
+async def upload(client, chat, messages, paths, *, allow_source_protected=False):
     require(len(messages) == len(paths), "media count mismatch")
     if len(messages) == 1:
         message = messages[0]
-        kind, item = media(message)
+        kind, item = media(message, allow_protected=allow_source_protected)
         method = getattr(client, "send_" + kind)
         fields = caption(message, "", "after")
         if kind == "document":
@@ -102,7 +102,7 @@ async def upload(client, chat, messages, paths):
         ]
     parts = []
     for message, path in zip(messages, paths, strict=True):
-        kind, item = media(message)
+        kind, item = media(message, allow_protected=allow_source_protected)
         require(kind in ALBUM, "unsupported album")
         parts.append(
             ALBUM[kind](

@@ -117,9 +117,12 @@ class DispatcherSmoke(unittest.IsolatedAsyncioTestCase):
             async def close(self):
                 pass
 
-        replies, _ = await self.run_bot(source_session=Session())
-        self.assertEqual(len(replies), 1)
-        self.assertIn("Sources: -1003664590902", replies[0][1])
+        for protected in (False, True):
+            session = Session()
+            session.client.protected = protected
+            replies, _ = await self.run_bot(source_session=session)
+            self.assertEqual(len(replies), 1)
+            self.assertIn("Sources: -1003664590902", replies[0][1])
 
     async def run_login_sequence(self, delete_ok=True):
         event = asyncio.Event()

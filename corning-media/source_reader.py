@@ -30,9 +30,6 @@ class SourceReader:
                 chat.id == channel_id and chat.type == enums.ChatType.CHANNEL,
                 "Source channel ID does not match",
             )
-            require(
-                not chat.has_protected_content, "Source channel has content protection"
-            )
             member = await self.client.get_chat_member(channel_id, "me")
             require(
                 member.status

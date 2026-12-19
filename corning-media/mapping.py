@@ -37,12 +37,15 @@ ALBUM = {
 }
 
 
-def media(m):
+def media(m, *, allow_protected=False):
     require(
         m
         and not m.empty
-        and not m.has_protected_content
-        and not m.chat.has_protected_content,
+        and m.chat
+        and (
+            allow_protected
+            or (not m.has_protected_content and not m.chat.has_protected_content)
+        ),
         "missing or protected post",
     )
     for kind in (*ALBUM, "animation"):
@@ -53,10 +56,10 @@ def media(m):
     raise Invalid("unsupported media")
 
 
-def identity(messages, chat):
+def identity(messages, chat, *, allow_protected=False):
     result = []
     for m in messages:
-        kind, item = media(m)
+        kind, item = media(m, allow_protected=allow_protected)
         require(m.chat.id == chat)
         result.append([kind, item.file_unique_id])
     return result
@@ -76,8 +79,8 @@ def buttons(m):
             return types.InlineKeyboardMarkup(list(filter(bool, rows)))
 
 
-def fingerprint(messages, chat):
-    data = [identity(messages, chat)]
+def fingerprint(messages, chat, *, allow_protected=False):
+    data = [identity(messages, chat, allow_protected=allow_protected)]
     for m in messages:
         entities = [
             (
@@ -115,14 +118,26 @@ def caption(m, link, position):
     }
 
 
-async def send(client, chat, messages, link="", position="after", media_messages=None):
+async def send(
+    client,
+    chat,
+    messages,
+    link="",
+    position="after",
+    media_messages=None,
+    *,
+    allow_source_protected=False,
+):
+    source_media = media_messages is None
     media_messages = messages if media_messages is None else media_messages
     require(len(media_messages) == len(messages), "media count mismatch")
     index = next((i for i, m in enumerate(messages) if m.caption), 0)
     parts = []
     for i, m in enumerate(messages):
-        kind, _ = media(m)
-        stored_kind, item = media(media_messages[i])
+        kind, _ = media(m, allow_protected=allow_source_protected)
+        stored_kind, item = media(
+            media_messages[i], allow_protected=source_media and allow_source_protected
+        )
         require(kind == stored_kind, "media type mismatch")
         fields = caption(m, link if i == index else "", position)
         if len(messages) == 1:

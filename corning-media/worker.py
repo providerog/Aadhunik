@@ -27,7 +27,10 @@ class Worker:
                 chat.id == channel and chat.type == enums.ChatType.CHANNEL,
                 "expected source channel",
             )
-            require(not chat.has_protected_content, "protected channel")
+            require(
+                not chat.has_protected_content,
+                "protected source requires a connected user account; use /login",
+            )
             try:
                 await self.admin(channel, "me", False)
             except Invalid as exc:
@@ -95,7 +98,8 @@ class Worker:
             raise
         except errors.RPCError as exc:
             raise Invalid("Logged-in account cannot read the source post") from exc
-        identity([first], j["src"])
+        allow_protected = source is not self.tg
+        identity([first], j["src"], allow_protected=allow_protected)
         require(first.id == j["mid"])
         items = [first]
         if first.media_group_id:
@@ -120,7 +124,7 @@ class Worker:
             )
         members = [m.id for m in items]
         require(first.id in members and len(set(members)) == len(items))
-        digest = fingerprint(items, j["src"])
+        digest = fingerprint(items, j["src"], allow_protected=allow_protected)
         require(j.get("digest", digest) == digest, "source changed")
         if len(items) > 1:
             for other in self.store.find(
@@ -148,6 +152,7 @@ class Worker:
                 j["link"] if publish else "",
                 j["position"],
                 media_messages=media_messages,
+                allow_source_protected=self.source_client() is not self.tg,
             )
         except (Invalid, errors.FloodWait, errors.BadRequest, errors.Forbidden):
             self.store.save(j, "Processing", "send rejected")
@@ -155,7 +160,9 @@ class Worker:
         expected = (
             identity(media_messages, j["db"])
             if media_messages is not None
-            else identity(items, j["src"])
+            else identity(
+                items, j["src"], allow_protected=self.source_client() is not self.tg
+            )
         )
         require(identity(sent, chat) == expected)
         ids = [m.id for m in sent]
@@ -170,12 +177,14 @@ class Worker:
         prefix = temp_prefix(getattr(self.user_session, "directory", None))
         with tempfile.TemporaryDirectory(prefix=prefix + "transfer-") as directory:
             paths, hashes = await download(
-                self.source_client(), items, directory, "source"
+                self.source_client(), items, directory, "source", allow_protected=True
             )
             j["transfer_hashes"] = hashes
             self.store.save(j, "Uploading")
             try:
-                sent = await upload(self.tg, j["db"], items, paths)
+                sent = await upload(
+                    self.tg, j["db"], items, paths, allow_source_protected=True
+                )
             except (Invalid, errors.FloodWait, errors.BadRequest, errors.Forbidden):
                 j.pop("transfer_hashes", None)
                 self.store.save(j, "Processing", "upload rejected")
@@ -184,7 +193,9 @@ class Worker:
             require(
                 len(uploaded_identity) == len(items)
                 and [item[0] for item in uploaded_identity]
-                == [item[0] for item in identity(items, j["src"])],
+                == [
+                    item[0] for item in identity(items, j["src"], allow_protected=True)
+                ],
                 "uploaded media type mismatch",
             )
             ids = [message.id for message in sent]
@@ -219,7 +230,12 @@ class Worker:
                 temp_prefix(getattr(self.user_session, "directory", None)),
             )
         else:
-            require(identity(stored, j["db"]) == identity(items, j["src"]))
+            require(
+                identity(stored, j["db"])
+                == identity(
+                    items, j["src"], allow_protected=self.source_client() is not self.tg
+                )
+            )
         token, url = link_for(j["bot"], j["db"], ids)
         if j["link"]:
             require((token, url) == (j["token"], j["link"]))
@@ -230,7 +246,13 @@ class Worker:
             return
         self.store.save(j, "Processing")
         await send(
-            self.tg, self.cfg.owner, items, url, j["position"], media_messages=stored
+            self.tg,
+            self.cfg.owner,
+            items,
+            url,
+            j["position"],
+            media_messages=stored,
+            allow_source_protected=self.source_client() is not self.tg,
         )
         self.store.save(j, "Link generated")
 

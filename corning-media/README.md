@@ -21,7 +21,13 @@ One private Telegram controller for an owner and several **already deployed** Co
 
 <!-- coderabbit-ai-generated-section:v1:2e7f1caeb807e89dca91099b58ea4a9225e16324bac4b8396c06e23ca72e7ecf -->
 
-2. For a source where the bot is not an administrator, connect a Telegram user account that is already a member and can read the source. Grant the controller bot administrator and Post Messages rights on each database and destination channel. Sources and databases must be unprotected. Use different channels for each role.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:4001813cdc31f276c3cf23b0b299da0e380fe3bff572a579243c30e1979c29c9 -->
+
+2. Connect a Telegram user account that is already a member and can read the source. The user account is required for sources with forwarding restricted. Grant the controller bot administrator and Post Messages rights on each database and destination channel. Database channels must be unprotected. Use different channels for each role.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 3. For each running Corning bot verify its actual `CHANNEL_ID` and username. Make that bot an administrator with posting rights on its own database. Restrict database writes and edits to trusted operators. Changing its database changes the meaning of old links.
@@ -112,7 +118,13 @@ https://t.me/c/1234567890/42
 
 <!-- coderabbit-ai-generated-section:v1:666e67a1acd66a762383636840ba6e9db3b18070f9982af41ac3b0fbc283d6f7 -->
 
-Use `/login` in the owner-only private bot chat to connect the Telegram user account, then follow the prompts. `/login cancel` cancels an unfinished login; `/logout` removes the connected session. The account must already be a member of the source. `/source add ID` checks that account's exact channel ID, membership, read access and content protection; it does not require source admin rights. If no user is connected, the existing bot-admin source flow remains available. Adding a source means you assert permission to republish its content.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b0d4dff407bd75c162af343829c3bbcf108af40146f16f29663337c75ee7fca1 -->
+
+Use `/login` in the owner-only private bot chat to connect the Telegram user account, then follow the prompts. `/login cancel` cancels an unfinished login; `/logout` removes the connected session. The account must already be a member of the source. `/source add ID` checks the exact channel ID, membership and read access; it does not require source admin rights. Forward-restricted sources require the user session. If no user is connected, the existing bot-admin flow remains available for unprotected sources. Adding a source means you assert permission to republish its content.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 The old Save bot's login is not automatically shared with this bot: connect the same account here once. Bot chats are not end-to-end encrypted. Enter phone, login code and any two-step password only in your own trusted bot, never in a support chat. The bot attempts to delete each credential message before processing it and aborts if deletion fails; this does not guarantee deletion from copies or backups. The user session is encrypted in the persistent volume using a key derived from `API_HASH`; changing that value requires logging in again. Back up the volume securely.
 
@@ -160,14 +172,30 @@ If the updater, network, credentials or Docker daemon are unavailable, VPS acces
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:0e6966dc61c29621296db08c5023533ddeaae924022197d0457c88c889f9afd4 -->
+
+## Forward-restricted sources
+
+The original project brief prohibited bypassing content protection. The owner subsequently requested forward-restricted source support, so an authorized logged-in user session can now process such sources. Membership and exact channel checks still apply, and adding a source asserts permission to republish. Database protection and publishing permissions are still enforced. If Telegram denies access or the uploaded file cannot be verified, the job stops without publishing.
+
 ## Architecture and compatibility
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 - [Corning 8f110dc](https://github.com/providerog/Corning/tree/8f110dc0bf4eb897e1faf7505bd6414f4a909a82): plugins/link_generator.py, helper_func.py and plugins/start.py implement public links. mapping.py implements that format locally: URL-safe unpadded base64 of get- followed by message ID times absolute database ID, with an optional second endpoint. The encoded payload is the Corning file ID. Ranges must be contiguous and fit 64 characters. Existing Corning access gates still apply. No bot-to-bot chat is needed.
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:2db95deb922f25ad93a83cdafd292a8674ea2f69627a1779f488f81b84ea7582 -->
 
-- [Save v3 9c208ed](https://github.com/devgaganin/Save-Restricted-Content-Bot-v3/tree/9c208ed8f184511a8d6de2c716952fadb8cfc5e6): shared_client.py, plugins/login.py and plugins/batch.py use a user account and bot clients. This independent implementation supports owner-only user login, sequential processing and a verified transfer fallback. It never processes content-protected sources or posts.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:6f7c1f349a92a0cc44b8a0d599dd404a1968a57f7ffd914c35aceb4d0bb5259e -->
+
+- [Save v3 9c208ed](https://github.com/devgaganin/Save-Restricted-Content-Bot-v3/tree/9c208ed8f184511a8d6de2c716952fadb8cfc5e6): shared_client.py, plugins/login.py and plugins/batch.py use a user account and bot clients. This independent implementation supports owner-only user login, sequential processing and verified transfer of accessible media, including forwarding-restricted sources.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 - app.py accepts incoming owner DMs only. queue_store.py stores settings, job snapshots, upload receipts and events. Each job binds source, album members, numeric bot ID, username, database, destination and link position at submission or first read. The jobs.data JSON includes uploads, token, link and published IDs. Duplicate detection is per source member and destination.
@@ -175,7 +203,13 @@ If the updater, network, credentials or Docker daemon are unavailable, VPS acces
 
 <!-- coderabbit-ai-generated-section:v1:e1326817d7e8c85ddcb56df3bf68a914fb5b4f5dddaa1560897ae29baaa85574 -->
 
-- worker.py reads the exact configured source through the logged-in user when available and checks database/destination access through the bot. It snapshots the source and first attempts cached media reuse. If Telegram rejects a cross-account reference, it downloads unprotected media through the user session, uploads it through the bot and verifies each database file against the source bytes before link generation and before publication. Upload IDs, source hashes and identities are bound to the job receipt. Approval repeats verification and recomputes the link. Telegram does not offer an atomic lock across channels: later database edits, username transfers or incorrect external configuration cannot be ruled out.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3a21d54c57d0ad1dac86679753e54d314051e8c22922d8715ad46f9eb27a8f90 -->
+
+- worker.py reads the exact configured source through the logged-in user when available and checks database/destination access through the bot. It snapshots the source and first attempts cached media reuse with identity validation. If Telegram rejects a cross-account reference, it downloads accessible media through the user session, uploads it through the bot and verifies each database file against the source bytes before link generation and before publication. Upload IDs, source hashes and identities are bound to the job receipt. Approval repeats verification and recomputes the link. Telegram does not offer an atomic lock across channels: later database edits, username transfers or incorrect external configuration cannot be ruled out.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated:v1 -->
@@ -221,7 +255,19 @@ A reply error is logged by exception type only. Never share bot tokens, API hash
 
 <!-- coderabbit-ai-generated-section:v1:cc48cdb77dbc95b73f501a65426e5e34d3a33728993c5ef078ee7d589f169ce6 -->
 
-Run `python -m pip install -r requirements.txt` and `python -m unittest -v` in a Python 3.13+ virtual environment. Thirty-three tests passed with synthetic Telegram responses and a disposable Git repository, covering user-session login and restoration, source membership and protection, ordered albums, media mismatch blocking, queue and update recovery. A Docker Compose test replaced both the updater and a healthy synthetic service; it did not connect to Telegram.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:00546dc53e5b2eb3d679451a739150191aaf93479590157151b892ccc170610a -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fde9e9b03d6e889c3518401e05e997864f6f9af575ae1a37fc65d02e576d0092 -->
+
+Run `python -m pip install -r requirements.txt` and `python -m unittest -v` in a Python 3.13+ virtual environment. Forty-four tests passed with synthetic Telegram responses and a disposable Git repository, covering user-session login, forwarding-restricted sources, membership, protected databases, ordered albums, media mismatch blocking, queue and update recovery. A Docker Compose test replaced both the updater and a healthy synthetic service; it did not connect to Telegram.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
